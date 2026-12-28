@@ -1,7 +1,7 @@
 //! Lightweight PVR: records scheduled EPG programs in the background.
 //!
 //! A tokio task (started from the app setup hook) wakes up when something is
-//! due, at least every 30 seconds, starts an ffmpeg `-c copy` capture for
+//! due, at least every 30 seconds (5 while something records), starts an ffmpeg `-c copy` capture for
 //! every due recording and reaps finished ones. Programmes rarely keep to the
 //! minute, so a recording starts a little early and ends a little late (see
 //! [`padded_window`]). Child process handles are kept in a module-level map
@@ -30,6 +30,7 @@ use tauri_plugin_notification::NotificationExt;
 use crate::{
     log::log,
     native_strings::text,
+    recording_files::{self, Output, reason},
     settings::{get_default_record_path, get_settings},
     sql,
     types::{Channel, ScheduledRecording},
@@ -45,6 +46,9 @@ const FFMPEG_BIN_NAME: &str = "ffmpeg";
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
+/// While something records: what a dropped stream costs until it is noticed
+/// is missing in the recording.
+const RECORDING_INTERVAL: Duration = Duration::from_secs(5);
 /// If ffmpeg exits on its own more than this many seconds before the scheduled
 /// end, the recording is considered failed instead of done (stream died,
 /// wrong URL, ...). Within the tolerance it is just `-t` finishing early.
@@ -87,6 +91,10 @@ struct ActiveRecording {
     lost: i64,
     /// An earlier file of this recording holds something.
     recorded: bool,
+    /// Why something is missing so far.
+    reason: Option<&'static str>,
+    /// What ffmpeg says about problems.
+    messages: Output,
     /// Size of the file, and when it last grew.
     size: u64,
     grown_at: i64,
@@ -101,6 +109,8 @@ struct Retry {
     lost: i64,
     dropped_at: i64,
     recorded: bool,
+    /// Why the stream dropped.
+    reason: &'static str,
 }
 
 static RETRIES: LazyLock<Mutex<HashMap<i64, Retry>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -113,10 +123,14 @@ fn lock_retries() -> Result<std::sync::MutexGuard<'static, HashMap<i64, Retry>>>
 
 struct Started {
     child: Child,
+    messages: Output,
     output: PathBuf,
     source_id: Option<i64>,
-    max_streams: Option<u8>,
+    max_streams: Option<usize>,
 }
+
+/// Files of finished recordings that are being joined.
+static JOINING: LazyLock<Mutex<Vec<PathBuf>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 /// Child handles of currently running ffmpeg captures, keyed by
 /// scheduled_recordings.id. std Mutex is fine: it is only held for short,
@@ -144,6 +158,9 @@ static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let started = Instant::now();
+        if let Ok(dir) = crate::recordings::recording_dir() {
+            recording_files::remove_leftovers(&dir);
+        }
         // What the last run was recording goes on, if the programme does.
         if let Err(e) = sql::recover_scheduled_recordings(now()) {
             log(format!("{:?}", e.context("recording scheduler recovery")));
@@ -186,12 +203,18 @@ pub fn schedule(
         start_timestamp,
         end_timestamp,
         status: STATUS_PENDING,
+        error: None,
         channel_name: None,
     })?;
     // It may be due already (a running programme recorded "from now") or be
     // the next one to wake up for.
-    WAKE.notify_one();
+    schedule_changed();
     Ok(())
+}
+
+/// Makes the scheduler look at the schedule again.
+pub fn schedule_changed() {
+    WAKE.notify_one();
 }
 
 /// When a recording of the programme `start..end` runs: `lead` seconds longer
@@ -204,10 +227,10 @@ fn padded_window(
     (start, end): (i64, i64),
     others: &[(i64, i64)],
     (lead, trail): (i64, i64),
-    max_streams: Option<u8>,
+    max_streams: Option<usize>,
 ) -> (i64, i64) {
     let (mut from, mut until) = (start - lead, end + trail);
-    let Some(max) = max_streams.map(usize::from).filter(|m| *m > 0) else {
+    let Some(max) = max_streams.filter(|m| *m > 0) else {
         return (from, until);
     };
     let before: Vec<i64> = others
@@ -231,8 +254,17 @@ fn padded_window(
     (from, until)
 }
 
-/// The files running recordings are writing right now.
+/// The files recordings need right now: those being written, and the parts
+/// being joined.
 pub fn active_outputs() -> Vec<PathBuf> {
+    let mut files = running_outputs();
+    if let Ok(joining) = JOINING.lock() {
+        files.extend(joining.iter().cloned());
+    }
+    files
+}
+
+fn running_outputs() -> Vec<PathBuf> {
     lock_active()
         .map(|mut active| {
             active
@@ -248,7 +280,7 @@ pub fn active_outputs() -> Vec<PathBuf> {
 /// How many recordings run right now, also those waiting to go on after
 /// their stream dropped.
 pub fn active_count() -> usize {
-    active_outputs().len() + lock_retries().map(|r| r.len()).unwrap_or(0)
+    running_outputs().len() + lock_retries().map(|r| r.len()).unwrap_or(0)
 }
 
 /// Stops every running recording when the app quits: ffmpeg is a plain child
@@ -302,7 +334,39 @@ pub fn cancel(id: i64) -> Result<()> {
         let _ = active.child.kill();
         let _ = active.child.wait();
     }
+    join_files(id);
     sql::delete_scheduled_recording(id)
+}
+
+/// The files a recording has so far, without empty ones.
+fn recorded_files(id: i64) -> Vec<PathBuf> {
+    sql::get_recording_files(id)
+        .unwrap_or_else(|e| {
+            log(format!("{e:?}"));
+            Vec::new()
+        })
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.len() > 0))
+        .collect()
+}
+
+/// Joins the files of a recording that is over, in the background: that
+/// copies everything once.
+fn join_files(id: i64) {
+    let parts = recorded_files(id);
+    if parts.len() < 2 {
+        return;
+    }
+    if let Ok(mut joining) = JOINING.lock() {
+        joining.extend(parts.iter().cloned());
+    }
+    std::thread::spawn(move || {
+        recording_files::join(&parts);
+        if let Ok(mut joining) = JOINING.lock() {
+            joining.retain(|p| !parts.contains(p));
+        }
+    });
 }
 
 fn lock_active() -> Result<std::sync::MutexGuard<'static, HashMap<i64, ActiveRecording>>> {
@@ -343,26 +407,42 @@ fn tick(app: &AppHandle, report_missed: bool) -> Result<Duration> {
             next = Some(next.unwrap_or(i64::MAX).min(start));
             continue;
         }
-        let lost = (current - recording.start_timestamp).max(0);
-        match launch(recording, current, end, 0, (lost, false)) {
+        // Recorded "from now on", the beginning is not missing.
+        let asked = sql::get_recording_created(id)?.unwrap_or(0);
+        let lost = (current - recording.start_timestamp.max(asked)).max(0);
+        // Part of it is there when the app was closed meanwhile.
+        let recorded = !recorded_files(id).is_empty();
+        match launch(recording, current, end, 0, (lost, recorded, reason::MISSED)) {
             Ok(Some(source)) => {
                 sql::set_scheduled_recording_status(id, STATUS_RECORDING)?;
                 notify_started(app, recording);
                 warn_player(app, recording, source);
+                warn_space(app, recording, end - current);
             }
             Ok(None) => {}
             Err(e) => {
+                let why = if crate::utils::is_missing(&e, FFMPEG_BIN_NAME) {
+                    reason::NO_FFMPEG
+                } else {
+                    reason::UNKNOWN
+                };
                 log(format!(
                     "{:?}",
                     e.context(format!("failed to start scheduled recording {id}"))
                 ));
-                finish(app, id, Outcome::Failed);
+                finish(app, id, outcome(i64::MAX, 0, recorded), why);
             }
         }
     }
     shorten_running(&pending, padding)?;
     keep_awake(current, next);
-    Ok(wait_until(next_event(next)?, current))
+    let wait = wait_until(next_event(next)?, current);
+    let recording = !lock_active()?.is_empty();
+    Ok(if recording {
+        wait.min(RECORDING_INTERVAL)
+    } else {
+        wait
+    })
 }
 
 /// [`padded_window`] of a recording among the pending and running ones.
@@ -375,7 +455,7 @@ fn window_of(
     let programme = (recording.start_timestamp, recording.end_timestamp);
     let max_streams = source_id
         .and_then(|id| sql::get_source_from_id(id).ok())
-        .and_then(|s| s.max_streams);
+        .map(|s| s.stream_limit());
     let mut others: Vec<(i64, i64)> = pending
         .iter()
         .filter(|(r, source)| *source == source_id && r.id != recording.id)
@@ -437,15 +517,15 @@ fn keep_awake(current: i64, next_start: Option<i64>) {
 
 /// Spawns ffmpeg for `recording` until `end` and registers it, under one
 /// lock: quitting in between would otherwise leave an ffmpeg nobody stops.
-/// `(lost, recorded)`: see [`ActiveRecording`]. `Ok(None)` when it runs
+/// `(lost, recorded, reason)`: see [`ActiveRecording`]. `Ok(None)` when it runs
 /// already or none may start; else the source and its stream limit.
 fn launch(
     recording: &ScheduledRecording,
     current: i64,
     end: i64,
     restarts: u32,
-    (lost, recorded): (i64, bool),
-) -> Result<Option<(Option<i64>, Option<u8>)>> {
+    (lost, recorded, reason): (i64, bool, &'static str),
+) -> Result<Option<(Option<i64>, Option<usize>)>> {
     let id = recording.id.context("scheduled recording without id")?;
     let mut active = lock_active()?;
     if active.contains_key(&id) || on_hold() {
@@ -453,6 +533,7 @@ fn launch(
     }
     let started = start_recording(recording, current, end)?;
     let source = (started.source_id, started.max_streams);
+    let output = started.output.to_string_lossy().to_string();
     active.insert(
         id,
         ActiveRecording {
@@ -464,10 +545,15 @@ fn launch(
             restarts,
             lost,
             recorded,
+            reason: (lost > 0).then_some(reason),
+            messages: started.messages,
             size: 0,
             grown_at: current,
         },
     );
+    // Not while everybody waits for the running recordings.
+    drop(active);
+    let _ = sql::add_recording_file(id, &output).map_err(|e| log(format!("{e:?}")));
     Ok(Some(source))
 }
 
@@ -476,7 +562,7 @@ fn launch(
 fn warn_player(
     app: &AppHandle,
     recording: &ScheduledRecording,
-    (source_id, max_streams): (Option<i64>, Option<u8>),
+    (source_id, max_streams): (Option<i64>, Option<usize>),
 ) {
     let (Some(source_id), Some(max)) = (source_id, max_streams) else {
         return;
@@ -497,9 +583,33 @@ fn warn_player(
     }
 }
 
+/// The drive may be full before this recording ends: say so while there is
+/// time to do something about it.
+fn warn_space(app: &AppHandle, recording: &ScheduledRecording, seconds: i64) {
+    let free = crate::recordings::recording_dir()
+        .ok()
+        .and_then(|dir| crate::disk::free_space(&dir));
+    if free.is_some_and(|free| free < crate::disk::recording_size(seconds)) {
+        notify(app, "recording_low_space", recording.title.as_deref());
+    }
+}
+
 /// Recordings on a source plus the player's own stream above its limit.
-fn exceeds_limit(recordings: usize, max_streams: u8) -> bool {
-    recordings + 1 > usize::from(max_streams)
+fn exceeds_limit(recordings: usize, max_streams: usize) -> bool {
+    recordings + 1 > max_streams
+}
+
+/// Why a capture ended early.
+fn drop_reason(messages: &str, output: &Path, size: u64) -> &'static str {
+    recording_files::reason_of(messages).unwrap_or_else(|| {
+        if crate::disk::is_full(output) {
+            reason::DISK_FULL
+        } else if size == 0 {
+            reason::NO_DATA
+        } else {
+            reason::NETWORK
+        }
+    })
 }
 
 /// What a capture that ended by itself means.
@@ -553,7 +663,7 @@ fn restart_delay(restarts: u32) -> i64 {
 /// its file stopped growing, and settle the ones that exited. A capture whose
 /// stream dropped while the programme runs is retried into a new file.
 fn reap_finished(app: &AppHandle, current: i64) -> Result<()> {
-    let mut finished: Vec<(i64, Outcome)> = Vec::new();
+    let mut finished: Vec<(i64, Outcome, &'static str)> = Vec::new();
     let mut dropped: Vec<(i64, Retry)> = Vec::new();
     {
         let mut active = lock_active()?;
@@ -584,6 +694,12 @@ fn reap_finished(app: &AppHandle, current: i64) -> Result<()> {
                 continue;
             }
             let programme_end = recording.recording.end_timestamp;
+            let messages = recording.messages.text();
+            let reason = drop_reason(&messages, &recording.output, size);
+            if size == 0 {
+                // Nothing to watch, and one more would come with every retry.
+                let _ = std::fs::remove_file(&recording.output);
+            }
             // What a stream that hung before the end did not deliver.
             let missing = if stalled {
                 (current.min(programme_end) - recording.grown_at).max(0)
@@ -599,13 +715,17 @@ fn reap_finished(app: &AppHandle, current: i64) -> Result<()> {
                 Ended::Done => finished.push((
                     *id,
                     outcome(recording.lost + missing, size, recording.recorded),
+                    recording.reason.unwrap_or(reason),
                 )),
-                Ended::Failed => finished.push((*id, outcome(i64::MAX, size, recording.recorded))),
+                Ended::Failed => {
+                    finished.push((*id, outcome(i64::MAX, size, recording.recorded), reason))
+                }
                 Ended::Restart => {
                     log(format!(
-                        "recording {id}: the stream {}, retrying (attempt {})",
+                        "recording {id}: the stream {} ({reason}), retrying (attempt {}) {}",
                         if stalled { "stalled" } else { "dropped" },
-                        recording.restarts + 1
+                        recording.restarts + 1,
+                        messages.replace('\n', " | ")
                     ));
                     dropped.push((
                         *id,
@@ -616,6 +736,7 @@ fn reap_finished(app: &AppHandle, current: i64) -> Result<()> {
                             lost: recording.lost,
                             recorded: recording.recorded || size > 0,
                             dropped_at: if stalled { recording.grown_at } else { current },
+                            reason,
                         },
                     ));
                 }
@@ -623,15 +744,15 @@ fn reap_finished(app: &AppHandle, current: i64) -> Result<()> {
         }
         for id in finished
             .iter()
-            .map(|(id, _)| id)
+            .map(|(id, _, _)| id)
             .chain(dropped.iter().map(|(id, _)| id))
         {
             active.remove(id);
         }
     }
     lock_retries()?.extend(dropped);
-    for (id, outcome) in finished {
-        finish(app, id, outcome);
+    for (id, outcome, reason) in finished {
+        finish(app, id, outcome, reason);
     }
     Ok(())
 }
@@ -652,7 +773,7 @@ fn retry_dropped(app: &AppHandle, current: i64) -> Result<()> {
     };
     for (id, retry) in due {
         if current >= retry.recording.end_timestamp - EARLY_EXIT_TOLERANCE_SECS {
-            finish(app, id, outcome(i64::MAX, 0, retry.recorded));
+            finish(app, id, outcome(i64::MAX, 0, retry.recorded), retry.reason);
             continue;
         }
         // Cancelled while it waited (the row is gone or no longer running):
@@ -669,7 +790,7 @@ fn retry_dropped(app: &AppHandle, current: i64) -> Result<()> {
             // Shortened again right away if another recording needs that time.
             retry.recording.end_timestamp + trail,
             retry.restarts,
-            (lost, retry.recorded),
+            (lost, retry.recorded, retry.reason),
         );
         if matches!(launched, Ok(None)) && on_hold() {
             // Quitting: stop_all_for_exit no longer sees this one.
@@ -690,14 +811,22 @@ fn retry_dropped(app: &AppHandle, current: i64) -> Result<()> {
                     },
                 );
             } else {
-                finish(app, id, outcome(i64::MAX, 0, retry.recorded));
+                finish(app, id, outcome(i64::MAX, 0, retry.recorded), retry.reason);
             }
         }
     }
     Ok(())
 }
 
-fn finish(app: &AppHandle, id: i64, outcome: Outcome) {
+/// `why`: see [`reason`], for one that is not complete.
+fn finish(app: &AppHandle, id: i64, outcome: Outcome, why: &str) {
+    let error = match outcome {
+        Outcome::Complete => None,
+        Outcome::Incomplete => Some(format!("{}:{why}", reason::INCOMPLETE)),
+        Outcome::Failed => Some(why.to_string()),
+    };
+    let _ = sql::set_scheduled_recording_error(id, error.as_deref())
+        .map_err(|e| log(format!("{:?}", e)));
     let (status, key) = match outcome {
         Outcome::Complete => (STATUS_DONE, "recording_finished"),
         Outcome::Incomplete => (STATUS_FAILED, "recording_incomplete"),
@@ -705,6 +834,7 @@ fn finish(app: &AppHandle, id: i64, outcome: Outcome) {
     };
     // The row may have been deleted by a concurrent cancel; ignore errors.
     let _ = sql::set_scheduled_recording_status(id, status).map_err(|e| log(format!("{:?}", e)));
+    join_files(id);
     let title = sql::get_scheduled_recording_title(id).ok().flatten();
     notify(app, key, title.as_deref());
 }
@@ -717,7 +847,8 @@ fn start_recording(recording: &ScheduledRecording, current: i64, end: i64) -> Re
     let remaining_secs = (end - current).max(1);
     let output = get_output_path(recording, &channel)?;
     let mut command = Command::new(get_bin(FFMPEG_BIN_NAME));
-    command.arg("-y");
+    command.args(["-y", "-nostdin", "-hide_banner", "-nostats"]);
+    command.args(["-loglevel", "error"]);
     let source = channel
         .source_id
         .and_then(|id| sql::get_source_from_id(id).ok());
@@ -729,7 +860,7 @@ fn start_recording(recording: &ScheduledRecording, current: i64, end: i64) -> Re
     ));
     #[cfg(target_os = "windows")]
     command.creation_flags(CREATE_NO_WINDOW);
-    let child = command
+    let mut child = command
         .arg("-i")
         .arg(url)
         .arg("-t")
@@ -738,15 +869,16 @@ fn start_recording(recording: &ScheduledRecording, current: i64, end: i64) -> Re
         .arg("copy")
         .arg(&output)
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| crate::utils::friendly_spawn_error(FFMPEG_BIN_NAME, e))?;
     crate::children::guard_std(&child);
     Ok(Started {
+        messages: Output::collect(child.stderr.take()),
         child,
         output: PathBuf::from(output),
         source_id: channel.source_id,
-        max_streams: source.and_then(|s| s.max_streams),
+        max_streams: source.map(|s| s.stream_limit()),
     })
 }
 

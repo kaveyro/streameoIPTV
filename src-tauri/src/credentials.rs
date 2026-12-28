@@ -217,6 +217,7 @@ mod tests {
             enabled: true,
             user_agent: None,
             max_streams: None,
+            provider_streams: None,
             stream_user_agent: None,
             last_updated: None,
         }

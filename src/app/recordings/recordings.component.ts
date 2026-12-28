@@ -40,6 +40,19 @@ export interface FileProgress {
  * "Open folder" goes through a backend command: the shell plugin's scope
  * only opens web links, and the command can only open the recording folder.
  */
+/// The backend's reasons (`recording_files.rs`).
+const RECORDING_REASONS: Record<string, string | undefined> = {
+  missed: "RECORDING.REASON_MISSED",
+  disk_full: "RECORDING.REASON_DISK_FULL",
+  denied: "RECORDING.REASON_DENIED",
+  not_found: "RECORDING.REASON_NOT_FOUND",
+  busy: "RECORDING.REASON_BUSY",
+  server: "RECORDING.REASON_SERVER",
+  network: "RECORDING.REASON_NETWORK",
+  no_data: "RECORDING.REASON_NO_DATA",
+  no_ffmpeg: "RECORDING.REASON_NO_FFMPEG",
+};
+
 @Component({
   imports: [CommonModule, FormsModule, TranslatePipe, NgbTooltipModule],
   selector: "app-recordings",
@@ -201,17 +214,25 @@ export class RecordingsComponent implements OnInit, OnDestroy {
     return this.schedule.some((r) => !this.canCancel(r));
   }
 
-  statusKey(status: RecordingStatus): string {
-    switch (status) {
+  statusKey(recording: ScheduledRecording): string {
+    switch (recording.status) {
       case RecordingStatus.Recording:
         return "RECORDING.STATUS_RECORDING";
       case RecordingStatus.Done:
         return "RECORDING.STATUS_DONE";
       case RecordingStatus.Failed:
-        return "RECORDING.STATUS_FAILED";
+        return recording.error?.startsWith("incomplete")
+          ? "RECORDING.STATUS_INCOMPLETE"
+          : "RECORDING.STATUS_FAILED";
       default:
         return "RECORDING.STATUS_PENDING";
     }
+  }
+
+  /** Why a recording failed or is incomplete, if the backend knows. */
+  reasonKey(recording: ScheduledRecording): string | undefined {
+    if (recording.status !== RecordingStatus.Failed || !recording.error) return undefined;
+    return RECORDING_REASONS[recording.error.replace(/^incomplete:?/, "")];
   }
 
   recordingTitle(recording: ScheduledRecording): string {

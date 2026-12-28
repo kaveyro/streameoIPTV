@@ -4177,6 +4177,7 @@ dependencies = [
  "if-addrs",
  "indexmap 2.14.0",
  "keyring",
+ "libc",
  "log",
  "quick-xml 0.41.0",
  "r2d2",

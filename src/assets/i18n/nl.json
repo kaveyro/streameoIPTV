@@ -131,7 +131,19 @@
     "STATUS_PENDING": "In afwachting",
     "CONFLICT_TITLE": "Niet genoeg streams",
     "CONFLICT_BODY": "{{source}} staat {{max}} streams toe; op dat moment lopen {{count}} andere opnames. Toch plannen?",
-    "CONFLICT_CONFIRM": "Toch plannen"
+    "CONFLICT_CONFIRM": "Toch plannen",
+    "STATUS_INCOMPLETE": "Onvolledig",
+    "REASON_MISSED": "De app was gesloten of de computer stond uit.",
+    "REASON_DISK_FULL": "De schijf is vol.",
+    "REASON_DENIED": "De aanbieder weigerde de toegang. Misschien is het abonnement verlopen.",
+    "REASON_NOT_FOUND": "De zender is niet beschikbaar bij de aanbieder.",
+    "REASON_BUSY": "Alle verbindingen van het account waren in gebruik.",
+    "REASON_SERVER": "Er was een storing bij de aanbieder.",
+    "REASON_NETWORK": "De verbinding is verbroken.",
+    "REASON_NO_DATA": "De zender stuurde geen beeld.",
+    "REASON_NO_FFMPEG": "ffmpeg is niet geïnstalleerd.",
+    "SPACE_TITLE": "Te weinig ruimte",
+    "SPACE_BODY": "Er is {{free}} vrij; de opnames tot dan nemen tot ongeveer {{needed}} in. Toch plannen?"
   },
   "SORT": {
     "SORT": "Sorteren",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Deze link bevat een Xtream-login. Als Xtream-bron krijg je de EPG van je provider, catch-up voor gemiste programma’s en series per seizoen.",
     "CONVERT_TO_XTREAM": "Omzetten naar Xtream",
     "CONVERTING": "Omzetten…",
-    "MAX_STREAMS_INVALID": "Voer een geheel getal van minstens 1 in"
+    "MAX_STREAMS_INVALID": "Voer een geheel getal van minstens 1 in",
+    "MAX_STREAMS_PROVIDER": "{{count}} (van de aanbieder)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Selecteer waar de opname wordt opgeslagen",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Annuleren",
     "REMINDER_SOON_BODY": "Begint over {minutes} min op {channel}",
     "RECORDING_MISSED": "Opname gemist: {title}",
-    "RECORDING_INCOMPLETE": "Opname onvolledig: {title}"
+    "RECORDING_INCOMPLETE": "Opname onvolledig: {title}",
+    "RECORDING_LOW_SPACE": "Er is misschien te weinig ruimte voor de opname: {title}"
   }
 }

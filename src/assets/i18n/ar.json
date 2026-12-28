@@ -131,7 +131,19 @@
     "STATUS_PENDING": "قيد الانتظار",
     "CONFLICT_TITLE": "لا توجد بثوث كافية",
     "CONFLICT_BODY": "يسمح {{source}} بـ {{max}} بث؛ وتجري {{count}} تسجيلات أخرى في ذلك الوقت. هل تريد الجدولة على أي حال؟",
-    "CONFLICT_CONFIRM": "الجدولة على أي حال"
+    "CONFLICT_CONFIRM": "الجدولة على أي حال",
+    "STATUS_INCOMPLETE": "غير مكتمل",
+    "REASON_MISSED": "كان التطبيق مغلقًا أو كان الحاسوب متوقفًا.",
+    "REASON_DISK_FULL": "القرص ممتلئ.",
+    "REASON_DENIED": "رفض المزوّد الوصول. ربما انتهى الاشتراك.",
+    "REASON_NOT_FOUND": "القناة غير متوفرة لدى المزوّد.",
+    "REASON_BUSY": "كانت جميع اتصالات المزوّد مستخدمة.",
+    "REASON_SERVER": "حدث خطأ لدى المزوّد.",
+    "REASON_NETWORK": "انقطع الاتصال.",
+    "REASON_NO_DATA": "لم ترسل القناة أي صورة.",
+    "REASON_NO_FFMPEG": "برنامج ffmpeg غير مثبّت.",
+    "SPACE_TITLE": "المساحة قد لا تكفي",
+    "SPACE_BODY": "المساحة الحرة {{free}}، والتسجيلات المجدولة حتى ذلك الحين قد تحتاج إلى نحو {{needed}}. هل تريد الجدولة رغم ذلك؟"
   },
   "SORT": {
     "SORT": "ترتيب",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "يحتوي هذا الرابط على بيانات دخول Xtream. كمصدر Xtream تحصل على دليل البرامج من مزودك، والمشاهدة اللاحقة للبرامج الفائتة، والمسلسلات مرتبة حسب المواسم.",
     "CONVERT_TO_XTREAM": "التحويل إلى Xtream",
     "CONVERTING": "جارٍ التحويل…",
-    "MAX_STREAMS_INVALID": "أدخل عددًا صحيحًا لا يقل عن 1"
+    "MAX_STREAMS_INVALID": "أدخل عددًا صحيحًا لا يقل عن 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (من المزوّد)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "حدد مكان حفظ التسجيل",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "إلغاء",
     "REMINDER_SOON_BODY": "يبدأ بعد {minutes} دقيقة على {channel}",
     "RECORDING_MISSED": "فات التسجيل: {title}",
-    "RECORDING_INCOMPLETE": "التسجيل غير مكتمل: {title}"
+    "RECORDING_INCOMPLETE": "التسجيل غير مكتمل: {title}",
+    "RECORDING_LOW_SPACE": "قد يمتلئ القرص قبل انتهاء التسجيل: {title}"
   }
 }

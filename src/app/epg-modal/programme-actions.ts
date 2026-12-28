@@ -3,6 +3,7 @@ import { ConfirmService } from "../confirm.service";
 import { Channel } from "../models/channel";
 import { EPG } from "../models/epg";
 import { MediaType } from "../models/mediaType";
+import { formatFileSize } from "../utils";
 
 /**
  * Programme actions shared by the TV guide and the EPG dialog: playing a
@@ -56,14 +57,19 @@ export interface RecordingConflicts {
   /// Scheduled (pending or running) recordings of the same source that
   /// overlap the time.
   overlapping: number;
-  /// The source's stream limit; null without one.
+  /// The source's stream limit.
   max_streams: number | null;
+  /// Space left on the drive (null: unknown), and what this and the
+  /// recordings scheduled before its end take, roughly.
+  free_bytes?: number | null;
+  needed_bytes?: number;
   source_name: string | null;
 }
 
 /**
  * Before a recording is scheduled: when the source allows fewer streams
- * than would run at that time, asks whether to schedule it anyway. True
+ * than would run at that time, or the drive has too little space, asks
+ * whether to schedule it anyway. True
  * when it may be scheduled (also when the check itself fails: the
  * scheduler reports a failed recording on its own).
  */
@@ -74,6 +80,7 @@ export async function confirmRecordingConflicts(
   end: number,
   /// The source's name when the backend gives none.
   sourceName = "",
+  locale?: string,
 ): Promise<boolean> {
   let conflicts: RecordingConflicts | null;
   try {
@@ -87,8 +94,28 @@ export async function confirmRecordingConflicts(
     console.error(e);
     return true;
   }
-  const max = conflicts?.max_streams;
-  if (!conflicts || max == null || max <= 0 || conflicts.overlapping + 1 <= max) return true;
+  if (!conflicts) return true;
+  const max = conflicts.max_streams;
+  const tooMany = max != null && max > 0 && conflicts.overlapping + 1 > max;
+  if (tooMany && !(await confirmStreams(confirm, conflicts, max, sourceName))) return false;
+  const free = conflicts.free_bytes;
+  const needed = conflicts.needed_bytes ?? 0;
+  if (free == null || free >= needed) return true;
+  return confirm.confirm({
+    title: "RECORDING.SPACE_TITLE",
+    messages: ["RECORDING.SPACE_BODY"],
+    confirmLabel: "RECORDING.CONFLICT_CONFIRM",
+    params: { free: formatFileSize(free, locale), needed: formatFileSize(needed, locale) },
+    danger: false,
+  });
+}
+
+function confirmStreams(
+  confirm: ConfirmService,
+  conflicts: RecordingConflicts,
+  max: number,
+  sourceName: string,
+): Promise<boolean> {
   return confirm.confirm({
     title: "RECORDING.CONFLICT_TITLE",
     messages: ["RECORDING.CONFLICT_BODY"],

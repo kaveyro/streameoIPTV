@@ -63,6 +63,11 @@
   color: var(--text-secondary);
 }
 
+.recording-reason {
+  color: var(--color-danger);
+  font-size: var(--fs-xs);
+}
+
 .recording-status {
   display: flex;
   align-items: center;

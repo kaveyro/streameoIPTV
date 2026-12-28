@@ -38,6 +38,9 @@
             </span>
             {{ formatRange(recording) }}
           </div>
+          <div *ngIf="reasonKey(recording) as reason" class="recording-reason">
+            {{ reason | translate }}
+          </div>
         </div>
         <span class="recording-status status-{{ recording.status }}">
           <span
@@ -45,7 +48,7 @@
             class="rec-dot"
             aria-hidden="true"
           ></span>
-          {{ statusKey(recording.status) | translate }}
+          {{ statusKey(recording) | translate }}
         </span>
         <button
           *ngIf="canCancel(recording)"

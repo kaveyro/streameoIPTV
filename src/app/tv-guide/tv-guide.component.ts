@@ -1004,6 +1004,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
           programme.start_timestamp,
           programme.end_timestamp,
           this.sourceName(channel),
+          uiLocale(this.translate),
         );
         if (!go) return;
         await invoke("schedule_recording", {

@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Oczekujące",
     "CONFLICT_TITLE": "Za mało strumieni",
     "CONFLICT_BODY": "{{source}} pozwala na {{max}} strumieni; w tym czasie trwa {{count}} innych nagrań. Zaplanować mimo to?",
-    "CONFLICT_CONFIRM": "Zaplanuj mimo to"
+    "CONFLICT_CONFIRM": "Zaplanuj mimo to",
+    "STATUS_INCOMPLETE": "Niekompletne",
+    "REASON_MISSED": "Aplikacja była zamknięta lub komputer wyłączony.",
+    "REASON_DISK_FULL": "Dysk jest pełny.",
+    "REASON_DENIED": "Dostawca odmówił dostępu. Być może subskrypcja wygasła.",
+    "REASON_NOT_FOUND": "Kanał jest niedostępny u dostawcy.",
+    "REASON_BUSY": "Wszystkie połączenia konta były zajęte.",
+    "REASON_SERVER": "Na serwerze dostawcy wystąpił błąd.",
+    "REASON_NETWORK": "Połączenie zostało przerwane.",
+    "REASON_NO_DATA": "Kanał nie przesłał obrazu.",
+    "REASON_NO_FFMPEG": "ffmpeg nie jest zainstalowany.",
+    "SPACE_TITLE": "Za mało miejsca",
+    "SPACE_BODY": "Wolne jest {{free}}, a nagrania zaplanowane do tego czasu zajmą do około {{needed}}. Zaplanować mimo to?"
   },
   "SORT": {
     "SORT": "Sortuj",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Ten link zawiera login Xtream. Jako źródło Xtream otrzymasz EPG dostawcy, catch-up dla przegapionych programów i seriale podzielone na sezony.",
     "CONVERT_TO_XTREAM": "Przekształć w Xtream",
     "CONVERTING": "Przekształcanie…",
-    "MAX_STREAMS_INVALID": "Wpisz liczbę całkowitą równą co najmniej 1"
+    "MAX_STREAMS_INVALID": "Wpisz liczbę całkowitą równą co najmniej 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (od dostawcy)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Wybierz miejsce zapisu nagrania",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Anuluj",
     "REMINDER_SOON_BODY": "Zaczyna się za {minutes} min na {channel}",
     "RECORDING_MISSED": "Pominięto nagranie: {title}",
-    "RECORDING_INCOMPLETE": "Nagranie niekompletne: {title}"
+    "RECORDING_INCOMPLETE": "Nagranie niekompletne: {title}",
+    "RECORDING_LOW_SPACE": "Może zabraknąć miejsca na nagranie: {title}"
   }
 }

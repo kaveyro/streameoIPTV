@@ -216,7 +216,8 @@ fn build_xtream_url(source: &mut Source) -> Result<Url> {
 pub async fn get_xtream(mut source: Source, wipe: bool) -> Result<()> {
     let url = build_xtream_url(&mut source)?;
     let user_agent = get_user_agent_from_source(&source)?;
-    let (live, live_cats, vods, vods_cats, series, series_cats) = join!(
+    let mut account = source.clone();
+    let (live, live_cats, vods, vods_cats, series, series_cats, status) = join!(
         get_xtream_http_data::<Vec<XtreamStream>>(url.clone(), GET_LIVE_STREAMS, &user_agent),
         get_xtream_http_data::<Vec<XtreamCategory>>(
             url.clone(),
@@ -231,7 +232,13 @@ pub async fn get_xtream(mut source: Source, wipe: bool) -> Result<()> {
             GET_SERIES_CATEGORIES,
             &user_agent
         ),
+        get_status(&mut account),
     );
+    // Only for the stream limit: without it the last known one stays.
+    let streams = status
+        .map(|status| provider_streams(&status))
+        .inspect_err(|e| log::log(format!("stream limit of the provider: {e:?}")))
+        .ok();
     // The inserts run for seconds on large providers; keep them off the
     // async runtime's worker threads.
     tokio::task::spawn_blocking(move || {
@@ -244,6 +251,7 @@ pub async fn get_xtream(mut source: Source, wipe: bool) -> Result<()> {
             vods_cats,
             series,
             series_cats,
+            streams,
         )
     })
     .await?
@@ -261,12 +269,16 @@ fn store_xtream(
     vods_cats: Fetched<XtreamCategory>,
     series: Fetched<XtreamStream>,
     series_cats: Fetched<XtreamCategory>,
+    streams: Option<Option<u8>>,
 ) -> Result<()> {
     let _import = importer::lock();
     let mut sql = sql::get_conn()?;
     let tx = sql.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if !wipe {
         source.id = Some(sql::create_or_find_source_by_name(&tx, &source)?);
+    }
+    if let Some(streams) = streams {
+        sql::set_provider_streams(&tx, source.id.context("no source id")?, streams)?;
     }
     let mut import = Import::begin(&tx, source.id.context("no source id")?)?;
     // On a refresh, losing a type that has channels to a failed request would
@@ -878,17 +890,30 @@ pub async fn check(mut source: Source) -> Result<()> {
     Ok(())
 }
 
-async fn get_status(source: &mut Source) -> Result<(i64, XtreamStatus)> {
+/// The connections of the account; None when the provider does not say (some
+/// send 0).
+fn provider_streams(status: &XtreamStatus) -> Option<u8> {
+    get_serde_json_i64(&status.user_info.max_connections)
+        .filter(|n| *n > 0)
+        .map(|n| n.min(i64::from(u8::MAX)) as u8)
+}
+
+async fn get_status(source: &mut Source) -> Result<XtreamStatus> {
     let url = build_xtream_url(source)?;
     let user_agent = get_user_agent_from_source(source)?;
     let client = api_client_builder().user_agent(user_agent).build()?;
-    let data = client.get(url).send().await?.json::<XtreamStatus>().await?;
-    Ok((source.id.context("no id")?, data))
+    let response = client.get(url).send().await;
+    // Its address has the login in it.
+    let response = response.map_err(|e| e.without_url())?;
+    let data = response.json::<XtreamStatus>().await;
+    data.map_err(|e| e.without_url().into())
 }
 
 pub async fn get_all_expiries() -> Result<HashMap<i64, i64>> {
     let mut sources = sql::get_sources_by_type(source_type::XTREAM)?;
-    let to_await = sources.iter_mut().map(get_status);
+    let to_await = sources
+        .iter_mut()
+        .map(|source| async { Ok((source.id.context("no id")?, get_status(source).await?)) });
     let results: Vec<std::result::Result<(i64, XtreamStatus), anyhow::Error>> =
         join_all(to_await).await;
     let statuses: HashMap<i64, i64> = results
@@ -919,6 +944,7 @@ mod test_stream_url_tokens {
             enabled: true,
             user_agent: None,
             max_streams: None,
+            provider_streams: None,
             stream_user_agent: None,
             last_updated: None,
         }
@@ -951,6 +977,30 @@ mod test_stream_url_tokens {
         // Timeshift and custom URLs have no tokens and stay as they are.
         let plain = "http://example.com/streaming/timeshift.php?username=u&password=p";
         assert_eq!(resolve_url(plain, &source()).unwrap(), plain);
+    }
+}
+
+#[cfg(test)]
+mod test_provider_streams {
+    use super::provider_streams;
+
+    fn streams(user_info: serde_json::Value) -> Option<u8> {
+        provider_streams(
+            &serde_json::from_value(serde_json::json!({"user_info": user_info})).unwrap(),
+        )
+    }
+
+    #[test]
+    fn test_stream_limit_of_the_provider() {
+        use serde_json::json;
+        assert_eq!(streams(json!({"max_connections": "2"})), Some(2));
+        assert_eq!(
+            streams(json!({"max_connections": 3, "exp_date": null})),
+            Some(3)
+        );
+        assert_eq!(streams(json!({"max_connections": "0"})), None);
+        assert_eq!(streams(json!({"max_connections": 9999})), Some(255));
+        assert_eq!(streams(json!({"exp_date": "1"})), None);
     }
 }
 

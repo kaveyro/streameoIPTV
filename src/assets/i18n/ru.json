@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Ожидание",
     "CONFLICT_TITLE": "Недостаточно потоков",
     "CONFLICT_BODY": "{{source}} допускает {{max}} потоков; в это время идут другие записи: {{count}}. Всё равно запланировать?",
-    "CONFLICT_CONFIRM": "Всё равно запланировать"
+    "CONFLICT_CONFIRM": "Всё равно запланировать",
+    "STATUS_INCOMPLETE": "Неполная",
+    "REASON_MISSED": "Приложение было закрыто или компьютер выключен.",
+    "REASON_DISK_FULL": "Диск заполнен.",
+    "REASON_DENIED": "Провайдер отказал в доступе. Возможно, подписка истекла.",
+    "REASON_NOT_FOUND": "Канал недоступен у провайдера.",
+    "REASON_BUSY": "Все подключения аккаунта были заняты.",
+    "REASON_SERVER": "На сервере провайдера произошла ошибка.",
+    "REASON_NETWORK": "Соединение прервалось.",
+    "REASON_NO_DATA": "Канал не передавал изображение.",
+    "REASON_NO_FFMPEG": "ffmpeg не установлен.",
+    "SPACE_TITLE": "Мало места",
+    "SPACE_BODY": "Свободно {{free}}, а запланированные до этого времени записи займут до {{needed}}. Всё равно запланировать?"
   },
   "SORT": {
     "SORT": "Сортировка",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Эта ссылка содержит вход Xtream. Как источник Xtream вы получите EPG провайдера, catch-up для пропущенных передач и сериалы по сезонам.",
     "CONVERT_TO_XTREAM": "Преобразовать в Xtream",
     "CONVERTING": "Преобразование…",
-    "MAX_STREAMS_INVALID": "Введите целое число не меньше 1"
+    "MAX_STREAMS_INVALID": "Введите целое число не меньше 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (от провайдера)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Выберите, куда сохранить запись",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Отмена",
     "REMINDER_SOON_BODY": "Начнётся через {minutes} мин на {channel}",
     "RECORDING_MISSED": "Запись пропущена: {title}",
-    "RECORDING_INCOMPLETE": "Запись неполная: {title}"
+    "RECORDING_INCOMPLETE": "Запись неполная: {title}",
+    "RECORDING_LOW_SPACE": "Для записи может не хватить места: {title}"
   }
 }

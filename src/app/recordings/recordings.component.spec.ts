@@ -144,6 +144,31 @@ describe("RecordingsComponent", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it("says why a recording failed or is incomplete", async () => {
+    const failed = { ...schedule[0], status: RecordingStatus.Failed };
+    await create({
+      get_recording_schedule: [
+        { ...failed, id: 71, error: "denied" },
+        { ...failed, id: 72, error: "incomplete:network" },
+        { ...failed, id: 73, error: "incomplete" },
+        { ...failed, id: 74, error: "unknown" },
+        { ...failed, id: 75 },
+      ],
+    });
+    const rows = element.querySelectorAll('[aria-labelledby="rec-schedule-title"] .recording-row');
+    const texts = Array.from(rows).map((row) => [
+      row.querySelector(".recording-status")?.textContent?.trim(),
+      row.querySelector(".recording-reason")?.textContent?.trim(),
+    ]);
+    expect(texts).toEqual([
+      ["RECORDING.STATUS_FAILED", "RECORDING.REASON_DENIED"],
+      ["RECORDING.STATUS_INCOMPLETE", "RECORDING.REASON_NETWORK"],
+      ["RECORDING.STATUS_INCOMPLETE", undefined],
+      ["RECORDING.STATUS_FAILED", undefined],
+      ["RECORDING.STATUS_FAILED", undefined],
+    ]);
+  });
+
   it("hides 'clear finished' when nothing is finished", async () => {
     await create({ get_recording_schedule: [schedule[0]] });
     const clear = Array.from(element.querySelectorAll("button")).find(

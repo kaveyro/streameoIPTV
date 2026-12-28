@@ -185,6 +185,7 @@ export class EpgModalItemComponent implements OnDestroy, AfterViewInit {
         this.epg.start_timestamp,
         this.epg.end_timestamp,
         this.sourceId === undefined ? "" : (this.memory.Sources.get(this.sourceId)?.name ?? ""),
+        uiLocale(this.translate),
       );
       if (!go) return;
       await invoke("schedule_recording", {

@@ -131,7 +131,19 @@
     "STATUS_PENDING": "待機中",
     "CONFLICT_TITLE": "ストリーム数が足りません",
     "CONFLICT_BODY": "{{source}} のストリーム上限は {{max}} です。その時間には他に {{count}} 件の録画があります。それでも予約しますか？",
-    "CONFLICT_CONFIRM": "それでも予約"
+    "CONFLICT_CONFIRM": "それでも予約",
+    "STATUS_INCOMPLETE": "不完全",
+    "REASON_MISSED": "アプリが閉じていたか、コンピューターの電源が入っていませんでした。",
+    "REASON_DISK_FULL": "ドライブに空きがありません。",
+    "REASON_DENIED": "プロバイダーがアクセスを拒否しました。契約が切れている可能性があります。",
+    "REASON_NOT_FOUND": "プロバイダーでこのチャンネルを利用できません。",
+    "REASON_BUSY": "アカウントのすべての接続が使用中でした。",
+    "REASON_SERVER": "プロバイダーのサーバーでエラーが発生しました。",
+    "REASON_NETWORK": "接続が切れました。",
+    "REASON_NO_DATA": "チャンネルから映像が届きませんでした。",
+    "REASON_NO_FFMPEG": "ffmpeg がインストールされていません。",
+    "SPACE_TITLE": "空き容量が足りません",
+    "SPACE_BODY": "空き容量は {{free}} です。それまでに予約された録画には最大で約 {{needed}} が必要です。それでも予約しますか？"
   },
   "SORT": {
     "SORT": "並べ替え",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "このリンクには Xtream のログイン情報が含まれています。Xtream ソースにすると、プロバイダーの EPG、見逃した番組のキャッチアップ、シーズン別のシリーズが利用できます。",
     "CONVERT_TO_XTREAM": "Xtream に変換",
     "CONVERTING": "変換中…",
-    "MAX_STREAMS_INVALID": "1 以上の整数を入力してください"
+    "MAX_STREAMS_INVALID": "1 以上の整数を入力してください",
+    "MAX_STREAMS_PROVIDER": "{{count}}（プロバイダーの設定）"
   },
   "DIALOG": {
     "SAVE_RECORDING": "録画の保存先を選択",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "キャンセル",
     "REMINDER_SOON_BODY": "{minutes} 分後に {channel} で開始",
     "RECORDING_MISSED": "録画できませんでした：{title}",
-    "RECORDING_INCOMPLETE": "録画が不完全です：{title}"
+    "RECORDING_INCOMPLETE": "録画が不完全です：{title}",
+    "RECORDING_LOW_SPACE": "録画の途中で空き容量がなくなる可能性があります: {title}"
   }
 }

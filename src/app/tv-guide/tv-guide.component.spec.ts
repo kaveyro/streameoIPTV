@@ -571,6 +571,29 @@ describe("TvGuideComponent", () => {
       expect(callsOf(calls, "schedule_recording").length).toBe(1);
     });
 
+    it("asks when the drive has too little space", async () => {
+      const gb = 1024 ** 3;
+      const conflicts = { overlapping: 0, max_streams: 1, source_name: "Main" };
+      const confirm = await recordLater(
+        { ...conflicts, free_bytes: 2 * gb, needed_bytes: 3 * gb },
+        false,
+      );
+      expect(confirm).toHaveBeenCalledOnceWith(
+        jasmine.objectContaining({ messages: ["RECORDING.SPACE_BODY"], danger: false }),
+      );
+      expect(callsOf(calls, "schedule_recording").length).toBe(0);
+    });
+
+    for (const free_bytes of [10, null]) {
+      it(`schedules without asking with ${free_bytes ?? "an unknown number of"} free bytes`, async () => {
+        const confirm = await recordLater(
+          { overlapping: 0, max_streams: 1, source_name: "Main", free_bytes, needed_bytes: 9 },
+          false,
+        );
+        expect(confirm).not.toHaveBeenCalled();
+      });
+    }
+
     it("schedules without asking within the limit or without one", async () => {
       const confirm = await recordLater(
         { overlapping: 1, max_streams: 2, source_name: "Main" },

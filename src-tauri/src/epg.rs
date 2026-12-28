@@ -475,14 +475,129 @@ pub fn alternatives(channel: &Channel, show_locked: bool) -> Result<Vec<Channel>
     Ok(out)
 }
 
-/// Applies the saved guide searches: a reminder, or a scheduled recording,
-/// for every upcoming programme they find. Runs after each XMLTV refresh
-/// check and when an alert is added. Idempotent: existing reminders are
-/// skipped and the recording schedule refuses duplicates.
 /// One alert run at a time: the 30-minute tick and a newly added alert must
 /// not both schedule the same programme.
 static ALERTS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// After the guide was loaded: scheduled recordings whose programme moved
+/// move along.
+pub async fn follow_guide() {
+    let _running = ALERTS_LOCK.lock().await;
+    let moved = tokio::task::spawn_blocking(move_recordings).await;
+    match moved.map_err(anyhow::Error::from).flatten() {
+        Ok(0) => {}
+        Ok(count) => {
+            log::info(format!("{count} scheduled recordings moved with the guide"));
+            crate::recording_scheduler::schedule_changed();
+        }
+        Err(e) => log::log(format!("{:?}", e.context("recordings and the new guide"))),
+    }
+}
+
+fn move_recordings() -> Result<usize> {
+    let now = chrono::Utc::now().timestamp();
+    let pending = sql::get_pending_recordings(now, i64::MAX)?;
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    let resolver = EpgResolver::load(now)?;
+    let mut moved = 0;
+    for (recording, _) in &pending {
+        let (Some(id), Some(title)) = (recording.id, recording.title.as_deref()) else {
+            continue;
+        };
+        // One that is due runs any moment.
+        if recording.start_timestamp <= now {
+            continue;
+        }
+        let channel = sql::get_channel_by_id(recording.channel_id)?;
+        let Some(guide) = resolver.resolve(&channel) else {
+            continue;
+        };
+        let programmes: Vec<(i64, i64, String)> =
+            sql::get_xmltv_programmes(&guide, recording.start_timestamp - MOVED_SECS)?
+                .into_iter()
+                .map(|(start, end, title, _)| (start, end, title))
+                .collect();
+        let time = (recording.start_timestamp, recording.end_timestamp);
+        if let Some((start, end)) = new_time(title, time, &programmes)
+            && end > now
+            && sql::move_scheduled_recording(id, start, end)?
+        {
+            moved += 1;
+        }
+    }
+    Ok(moved)
+}
+
+/// A programme that moved is looked for this far from its old time, and
+/// first this close to it.
+const MOVED_SECS: i64 = 3600;
+const MOVED_NEAR_SECS: i64 = 15 * 60;
+
+/// Where the programme `title` recorded at `(start, end)` is now. None when
+/// nothing changed, or when it is not clear which one it is (a rerun, a
+/// series back to back).
+fn new_time(
+    title: &str,
+    (start, end): (i64, i64),
+    programmes: &[(i64, i64, String)],
+) -> Option<(i64, i64)> {
+    let same: Vec<(i64, i64)> = programmes
+        .iter()
+        .filter(|(_, _, t)| t.trim() == title.trim())
+        .map(|(s, e, _)| (*s, *e))
+        .collect();
+    if let Some((_, new_end)) = same.iter().find(|(s, _)| *s == start) {
+        return (*new_end != end).then_some((start, *new_end));
+    }
+    for distance in [MOVED_NEAR_SECS, MOVED_SECS] {
+        let mut near = same.iter().filter(|(s, _)| (s - start).abs() <= distance);
+        match (near.next(), near.next()) {
+            (Some(only), None) => return Some(*only),
+            (None, _) => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod test_new_time {
+    use super::new_time;
+
+    #[test]
+    fn test_recordings_follow_the_guide() {
+        let guide = |list: &[(i64, i64, &str)]| -> Vec<(i64, i64, String)> {
+            list.iter()
+                .map(|(s, e, t)| (s * 60, e * 60, t.to_string()))
+                .collect()
+        };
+        let at = |s: i64, e: i64| (s * 60, e * 60);
+        let new = |list: &[(i64, i64, &str)]| new_time("Film", at(100, 190), &guide(list));
+        // Unchanged, longer, later.
+        assert_eq!(new(&[(100, 190, "Film")]), None);
+        assert_eq!(new(&[(100, 200, "Film")]), Some(at(100, 200)));
+        assert_eq!(
+            new(&[(100, 130, "Sport"), (130, 220, "Film")]),
+            Some(at(130, 220))
+        );
+        // Gone, or only shown again much later.
+        assert_eq!(new(&[(100, 190, "Sport"), (300, 390, "Film")]), None);
+        assert_eq!(new(&[]), None);
+        // Two may be meant, unless one is close.
+        assert_eq!(new(&[(60, 90, "Film"), (130, 220, "Film")]), None);
+        assert_eq!(
+            new(&[(105, 130, "Film"), (130, 160, "Film")]),
+            Some(at(105, 130))
+        );
+    }
+}
+
+/// Applies the saved guide searches: a reminder, or a scheduled recording,
+/// for every upcoming programme they find. Runs after each XMLTV refresh
+/// check and when an alert is added. Idempotent: existing reminders are
+/// skipped and the recording schedule refuses duplicates.
 pub async fn process_alerts(app: &AppHandle) -> Result<()> {
     let _running = ALERTS_LOCK.lock().await;
     let alerts = sql::get_epg_alerts()?;

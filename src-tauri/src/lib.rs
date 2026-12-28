@@ -19,6 +19,7 @@ pub mod bulk_action_type;
 pub mod children;
 pub mod credentials;
 pub mod diagnostics;
+pub mod disk;
 pub mod epg;
 pub mod importer;
 pub mod log;
@@ -30,6 +31,7 @@ pub mod native_strings;
 pub mod parental;
 pub mod player;
 pub mod quit;
+pub mod recording_files;
 pub mod recording_scheduler;
 pub mod recordings;
 pub mod redact;
@@ -720,7 +722,9 @@ fn set_xmltv_sources(urls: Vec<String>) -> Result<(), String> {
 
 #[tauri::command(async)]
 async fn refresh_xmltv() -> Result<(), String> {
-    xmltv::refresh().await.map_err(map_err_frontend)
+    xmltv::refresh().await.map_err(map_err_frontend)?;
+    epg::follow_guide().await;
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -1104,11 +1108,16 @@ fn schedule_recording(
         .map_err(map_err_frontend)
 }
 
-/// Recordings of the same source at that time, against its stream limit.
+/// What may get in the way of a recording: others of the same source at that
+/// time, against its stream limit, and the space on the drive.
 #[derive(serde::Serialize)]
 struct RecordingConflicts {
     overlapping: usize,
-    max_streams: Option<u8>,
+    max_streams: Option<usize>,
+    /// None when the system does not tell.
+    free_bytes: Option<u64>,
+    /// Estimate for this recording and all scheduled ones.
+    needed_bytes: u64,
     source_name: Option<String>,
 }
 
@@ -1126,7 +1135,15 @@ fn recording_conflicts(
             .and_then(|id| sql::get_source_from_id(id).ok());
         Ok(RecordingConflicts {
             overlapping,
-            max_streams: source.as_ref().and_then(|s| s.max_streams),
+            max_streams: source.as_ref().map(Source::stream_limit),
+            free_bytes: disk::free_space(&recordings::recording_dir()?),
+            needed_bytes: disk::recording_size(
+                end_timestamp - start_timestamp
+                    + sql::scheduled_recording_seconds(
+                        chrono::Utc::now().timestamp(),
+                        end_timestamp,
+                    )?,
+            ),
             source_name: source.map(|s| s.name),
         })
     };

@@ -425,6 +425,18 @@ fn apply_migrations(sql: &mut Connection) -> Result<()> {
               );
             "#,
         ),
+        M::up(
+            r#"
+              -- Connections the provider allows, as it says itself.
+              ALTER TABLE sources ADD COLUMN provider_streams INTEGER;
+              -- Why a recording failed.
+              ALTER TABLE scheduled_recordings ADD COLUMN error TEXT;
+              -- JSON list of the files it wrote, more than one after a dropout.
+              ALTER TABLE scheduled_recordings ADD COLUMN files TEXT;
+              -- When the user (or a rule) asked for it.
+              ALTER TABLE scheduled_recordings ADD COLUMN created INTEGER;
+            "#,
+        ),
     ]);
     migrations.to_latest(sql)?;
     Ok(())
@@ -1778,6 +1790,7 @@ fn row_to_source(row: &Row) -> std::result::Result<Source, rusqlite::Error> {
         use_tvg_id: row.get("use_tvg_id")?,
         user_agent: row.get("user_agent")?,
         max_streams: row.get("max_streams")?,
+        provider_streams: row.get("provider_streams")?,
         stream_user_agent: row.get("stream_user_agent")?,
         last_updated: row.get("last_updated")?,
     };
@@ -1875,6 +1888,7 @@ pub fn get_custom_source(name: String) -> Source {
         use_tvg_id: None,
         user_agent: None,
         max_streams: None,
+        provider_streams: None,
         stream_user_agent: None,
         last_updated: None,
     }
@@ -2504,10 +2518,12 @@ pub fn add_scheduled_recording(rec: &ScheduledRecording) -> Result<i64> {
 fn add_scheduled_recording_on(sql: &Connection, rec: &ScheduledRecording) -> Result<i64> {
     let changed = sql.execute(
         r#"
-        INSERT INTO scheduled_recordings (channel_id, title, start_timestamp, end_timestamp, status)
-        VALUES (?1, ?2, ?3, ?4, 0)
+        INSERT INTO scheduled_recordings
+          (channel_id, title, start_timestamp, end_timestamp, status, created)
+        VALUES (?1, ?2, ?3, ?4, 0, unixepoch())
         ON CONFLICT(channel_id, start_timestamp) DO UPDATE SET
-          title = excluded.title, end_timestamp = excluded.end_timestamp, status = 0
+          title = excluded.title, end_timestamp = excluded.end_timestamp, status = 0,
+          error = NULL, files = NULL, created = excluded.created
         WHERE status IN (2, 3)
         "#,
         params![
@@ -2640,6 +2656,93 @@ pub fn get_pending_recordings(
     Ok(recordings)
 }
 
+/// Seconds of recordings that are still to be made and start before `until`.
+pub fn scheduled_recording_seconds(now: i64, until: i64) -> Result<i64> {
+    Ok(get_conn()?.query_row(
+        r#"
+        SELECT COALESCE(SUM(end_timestamp - MAX(start_timestamp, ?1)), 0)
+        FROM scheduled_recordings
+        WHERE status IN (0, 1) AND end_timestamp > ?1 AND start_timestamp < ?2
+        "#,
+        params![now, until],
+        |row| row.get(0),
+    )?)
+}
+
+/// Moves a pending recording to the time its programme has now. It stays
+/// where it is when something is scheduled there already.
+pub fn move_scheduled_recording(id: i64, start: i64, end: i64) -> Result<bool> {
+    let moved = get_conn()?.execute(
+        "UPDATE OR IGNORE scheduled_recordings SET start_timestamp = ?2, end_timestamp = ?3 WHERE id = ?1 AND status = 0",
+        params![id, start, end],
+    )?;
+    Ok(moved > 0)
+}
+
+/// When a recording was asked for; None for one from an older version.
+pub fn get_recording_created(id: i64) -> Result<Option<i64>> {
+    Ok(get_conn()?
+        .query_row(
+            "SELECT created FROM scheduled_recordings WHERE id = ?",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
+/// The files a scheduled recording wrote, in order.
+pub fn get_recording_files(id: i64) -> Result<Vec<String>> {
+    get_recording_files_on(&*get_conn()?, id)
+}
+
+fn get_recording_files_on(conn: &Connection, id: i64) -> Result<Vec<String>> {
+    let files: Option<String> = conn
+        .query_row(
+            "SELECT files FROM scheduled_recordings WHERE id = ?",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    Ok(match files {
+        Some(json) => serde_json::from_str(&json)?,
+        None => Vec::new(),
+    })
+}
+
+pub fn add_recording_file(id: i64, path: &str) -> Result<()> {
+    add_recording_file_on(&*get_conn()?, id, path)
+}
+
+fn add_recording_file_on(conn: &Connection, id: i64, path: &str) -> Result<()> {
+    let mut files = get_recording_files_on(conn, id)?;
+    // An empty file was removed, and its name is free again.
+    files.retain(|f| f != path);
+    files.push(path.to_string());
+    conn.execute(
+        "UPDATE scheduled_recordings SET files = ? WHERE id = ?",
+        params![serde_json::to_string(&files)?, id],
+    )?;
+    Ok(())
+}
+
+pub fn set_scheduled_recording_error(id: i64, error: Option<&str>) -> Result<()> {
+    get_conn()?.execute(
+        "UPDATE scheduled_recordings SET error = ? WHERE id = ?",
+        params![error, id],
+    )?;
+    Ok(())
+}
+
+pub fn set_provider_streams(conn: &Connection, source_id: i64, streams: Option<u8>) -> Result<()> {
+    conn.execute(
+        "UPDATE sources SET provider_streams = ? WHERE id = ?",
+        params![streams, source_id],
+    )?;
+    Ok(())
+}
+
 pub fn set_scheduled_recording_status(id: i64, status: u8) -> Result<()> {
     let sql = get_conn()?;
     sql.execute(
@@ -2656,8 +2759,13 @@ pub fn set_scheduled_recording_status(id: i64, status: u8) -> Result<()> {
 pub fn recover_scheduled_recordings(now: i64) -> Result<()> {
     let sql = get_conn()?;
     sql.execute(
-        "UPDATE scheduled_recordings SET status = CASE WHEN end_timestamp > ? THEN 0 ELSE 3 END WHERE status = 1",
-        params![now],
+        r#"
+        UPDATE scheduled_recordings
+        SET status = CASE WHEN end_timestamp > ?1 THEN 0 ELSE 3 END,
+            error = CASE WHEN end_timestamp > ?1 THEN NULL ELSE ?2 END
+        WHERE status = 1
+        "#,
+        params![now, crate::recording_files::reason::INCOMPLETE],
     )?;
     Ok(())
 }
@@ -2668,9 +2776,11 @@ pub fn expire_missed_recordings(now: i64) -> Result<Vec<Option<String>>> {
     let sql = get_conn()?;
     let titles = sql
         .prepare(
-            "UPDATE scheduled_recordings SET status = 3 WHERE status = 0 AND end_timestamp <= ? RETURNING title",
+            "UPDATE scheduled_recordings SET status = 3, error = ?2 WHERE status = 0 AND end_timestamp <= ?1 RETURNING title",
         )?
-        .query_map(params![now], |row| row.get(0))?
+        .query_map(params![now, crate::recording_files::reason::MISSED], |row| {
+            row.get(0)
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(titles)
 }
@@ -2683,6 +2793,7 @@ fn row_to_scheduled_recording(row: &Row) -> Result<ScheduledRecording, rusqlite:
         start_timestamp: row.get("start_timestamp")?,
         end_timestamp: row.get("end_timestamp")?,
         status: row.get("status")?,
+        error: row.get("error")?,
         channel_name: row.get("channel_name").ok().flatten(),
     })
 }
@@ -3948,7 +4059,7 @@ mod test_sql {
             r#"
             CREATE TABLE scheduled_recordings (id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL,
               title TEXT, start_timestamp INTEGER NOT NULL, end_timestamp INTEGER NOT NULL,
-              status INTEGER DEFAULT 0);
+              status INTEGER DEFAULT 0, error TEXT, files TEXT, created INTEGER);
             CREATE UNIQUE INDEX index_scheduled_recordings_unique
               ON scheduled_recordings(channel_id, start_timestamp);
             "#,
@@ -3961,6 +4072,7 @@ mod test_sql {
             start_timestamp: 100,
             end_timestamp: 200,
             status: 0,
+            error: None,
             channel_name: None,
         };
         let id = add_scheduled_recording_on(&conn, &rec).unwrap();
@@ -3968,11 +4080,21 @@ mod test_sql {
         assert!(add_scheduled_recording_on(&conn, &rec).is_err());
         conn.execute("UPDATE scheduled_recordings SET status = 3", [])
             .unwrap();
+        use super::{add_recording_file_on, get_recording_files_on};
+        add_recording_file_on(&conn, id, "a.ts").unwrap();
+        add_recording_file_on(&conn, id, "a.ts").unwrap();
+        add_recording_file_on(&conn, id, "it's b.ts").unwrap();
+        assert_eq!(
+            get_recording_files_on(&conn, id).unwrap(),
+            ["a.ts", "it's b.ts"]
+        );
         let again = ScheduledRecording {
             end_timestamp: 300,
             ..rec
         };
         assert_eq!(add_scheduled_recording_on(&conn, &again).unwrap(), id);
+        // A new recording starts without the files of the old one.
+        assert!(get_recording_files_on(&conn, id).unwrap().is_empty());
         let (status, end): (u8, i64) = conn
             .query_row(
                 "SELECT status, end_timestamp FROM scheduled_recordings",

@@ -426,7 +426,7 @@ pub async fn remove_from_play_stop(
 }
 
 pub async fn handle_max_streams(source: &Source, state: &State<'_, Mutex<AppState>>) -> Result<()> {
-    let max_streams = source.max_streams.unwrap_or(1);
+    let max_streams = source.stream_limit();
     let mut guard = state.lock().await;
     let channels = guard
         .play_stop
@@ -435,7 +435,7 @@ pub async fn handle_max_streams(source: &Source, state: &State<'_, Mutex<AppStat
         return Ok(());
     }
     let channels = channels.context("no channels")?;
-    if channels.len() < max_streams.into() {
+    if channels.len() < max_streams {
         return Ok(());
     }
     let (_, token) = channels
@@ -512,6 +512,12 @@ pub fn get_bin(bin: &str) -> String {
         return find_macos_bin(bin);
     }
     get_bin_from_deps(bin)
+}
+
+/// Whether `error` is [`friendly_spawn_error`]'s for a program that is not
+/// installed.
+pub fn is_missing(error: &anyhow::Error, bin: &str) -> bool {
+    format!("{error:#}").contains(&format!("{bin} was not found on this system"))
 }
 
 /// Turns the raw io error from spawning an external binary into a message a

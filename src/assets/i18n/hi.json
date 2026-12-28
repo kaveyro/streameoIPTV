@@ -131,7 +131,19 @@
     "STATUS_PENDING": "लंबित",
     "CONFLICT_TITLE": "पर्याप्त स्ट्रीम नहीं हैं",
     "CONFLICT_BODY": "{{source}} {{max}} स्ट्रीम की अनुमति देता है; उस समय {{count}} अन्य रिकॉर्डिंग चल रही हैं। फिर भी शेड्यूल करें?",
-    "CONFLICT_CONFIRM": "फिर भी शेड्यूल करें"
+    "CONFLICT_CONFIRM": "फिर भी शेड्यूल करें",
+    "STATUS_INCOMPLETE": "अधूरी",
+    "REASON_MISSED": "ऐप बंद था या कंप्यूटर बंद था।",
+    "REASON_DISK_FULL": "ड्राइव भर गई है।",
+    "REASON_DENIED": "प्रदाता ने पहुँच से इनकार किया। शायद सदस्यता समाप्त हो गई है।",
+    "REASON_NOT_FOUND": "चैनल प्रदाता के पास उपलब्ध नहीं है।",
+    "REASON_BUSY": "खाते के सभी कनेक्शन उपयोग में थे।",
+    "REASON_SERVER": "प्रदाता के सर्वर में त्रुटि थी।",
+    "REASON_NETWORK": "कनेक्शन टूट गया।",
+    "REASON_NO_DATA": "चैनल ने कोई तस्वीर नहीं भेजी।",
+    "REASON_NO_FFMPEG": "ffmpeg इंस्टॉल नहीं है।",
+    "SPACE_TITLE": "जगह कम है",
+    "SPACE_BODY": "{{free}} खाली है; तब तक निर्धारित रिकॉर्डिंग को लगभग {{needed}} तक चाहिए। फिर भी शेड्यूल करें?"
   },
   "SORT": {
     "SORT": "क्रमबद्ध करें",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "इस लिंक में Xtream लॉगिन है। Xtream स्रोत के रूप में आपको अपने प्रदाता का EPG, छूटे कार्यक्रमों के लिए कैच-अप और सीज़न के अनुसार सीरीज़ मिलती हैं।",
     "CONVERT_TO_XTREAM": "Xtream में बदलें",
     "CONVERTING": "बदला जा रहा है…",
-    "MAX_STREAMS_INVALID": "कम से कम 1 की पूर्ण संख्या दर्ज करें"
+    "MAX_STREAMS_INVALID": "कम से कम 1 की पूर्ण संख्या दर्ज करें",
+    "MAX_STREAMS_PROVIDER": "{{count}} (प्रदाता से)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "रिकॉर्डिंग कहाँ सहेजें, चुनें",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "रद्द करें",
     "REMINDER_SOON_BODY": "{minutes} मिनट में {channel} पर शुरू",
     "RECORDING_MISSED": "रिकॉर्डिंग छूट गई: {title}",
-    "RECORDING_INCOMPLETE": "रिकॉर्डिंग अधूरी: {title}"
+    "RECORDING_INCOMPLETE": "रिकॉर्डिंग अधूरी: {title}",
+    "RECORDING_LOW_SPACE": "रिकॉर्डिंग के लिए जगह कम पड़ सकती है: {title}"
   }
 }

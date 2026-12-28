@@ -131,7 +131,19 @@
     "STATUS_PENDING": "等待中",
     "CONFLICT_TITLE": "流数量不足",
     "CONFLICT_BODY": "{{source}} 允许 {{max}} 个流；该时段还有 {{count}} 个其他录制。仍要安排吗？",
-    "CONFLICT_CONFIRM": "仍然安排"
+    "CONFLICT_CONFIRM": "仍然安排",
+    "STATUS_INCOMPLETE": "不完整",
+    "REASON_MISSED": "应用已关闭或电脑未开机。",
+    "REASON_DISK_FULL": "磁盘已满。",
+    "REASON_DENIED": "提供商拒绝访问。订阅可能已过期。",
+    "REASON_NOT_FOUND": "提供商目前无法提供该频道。",
+    "REASON_BUSY": "该账户的所有连接都已被占用。",
+    "REASON_SERVER": "提供商的服务器出现错误。",
+    "REASON_NETWORK": "连接中断。",
+    "REASON_NO_DATA": "该频道没有传来画面。",
+    "REASON_NO_FFMPEG": "未安装 ffmpeg。",
+    "SPACE_TITLE": "空间不足",
+    "SPACE_BODY": "剩余 {{free}}，到那时为止计划的录制最多约需 {{needed}}。仍要计划吗？"
   },
   "SORT": {
     "SORT": "排序",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "此链接包含 Xtream 登录信息。作为 Xtream 源，你可以获得提供商的 EPG、错过节目的回看以及按季排列的剧集。",
     "CONVERT_TO_XTREAM": "转换为 Xtream",
     "CONVERTING": "正在转换…",
-    "MAX_STREAMS_INVALID": "请输入不小于 1 的整数"
+    "MAX_STREAMS_INVALID": "请输入不小于 1 的整数",
+    "MAX_STREAMS_PROVIDER": "{{count}}（来自提供商）"
   },
   "DIALOG": {
     "SAVE_RECORDING": "选择录制的保存位置",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "取消",
     "REMINDER_SOON_BODY": "{minutes} 分钟后在 {channel} 开始",
     "RECORDING_MISSED": "错过录制：{title}",
-    "RECORDING_INCOMPLETE": "录制不完整：{title}"
+    "RECORDING_INCOMPLETE": "录制不完整：{title}",
+    "RECORDING_LOW_SPACE": "录制结束前磁盘可能已满：{title}"
   }
 }

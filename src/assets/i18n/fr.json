@@ -131,7 +131,19 @@
     "STATUS_PENDING": "En attente",
     "CONFLICT_TITLE": "Pas assez de flux",
     "CONFLICT_BODY": "{{source}} autorise {{max}} flux ; {{count}} autres enregistrements ont lieu à ce moment. Programmer quand même ?",
-    "CONFLICT_CONFIRM": "Programmer quand même"
+    "CONFLICT_CONFIRM": "Programmer quand même",
+    "STATUS_INCOMPLETE": "Incomplet",
+    "REASON_MISSED": "L’application était fermée ou l’ordinateur éteint.",
+    "REASON_DISK_FULL": "Le disque est plein.",
+    "REASON_DENIED": "Le fournisseur a refusé l’accès. L’abonnement a peut-être expiré.",
+    "REASON_NOT_FOUND": "La chaîne n’est pas disponible chez le fournisseur.",
+    "REASON_BUSY": "Toutes les connexions du compte étaient utilisées.",
+    "REASON_SERVER": "Le serveur du fournisseur a rencontré une erreur.",
+    "REASON_NETWORK": "La connexion a été interrompue.",
+    "REASON_NO_DATA": "La chaîne n’a envoyé aucune image.",
+    "REASON_NO_FFMPEG": "ffmpeg n’est pas installé.",
+    "SPACE_TITLE": "Espace insuffisant",
+    "SPACE_BODY": "Il reste {{free}} ; les enregistrements prévus d’ici là prennent jusqu’à environ {{needed}}. Programmer quand même ?"
   },
   "SORT": {
     "SORT": "Trier",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Ce lien contient un identifiant Xtream. En tant que source Xtream, vous obtenez l’EPG de votre fournisseur, le catch-up des programmes manqués et les séries classées par saison.",
     "CONVERT_TO_XTREAM": "Convertir en Xtream",
     "CONVERTING": "Conversion…",
-    "MAX_STREAMS_INVALID": "Saisissez un nombre entier d'au moins 1"
+    "MAX_STREAMS_INVALID": "Saisissez un nombre entier d'au moins 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (du fournisseur)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Sélectionnez où enregistrer l'enregistrement",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Annuler",
     "REMINDER_SOON_BODY": "Commence dans {minutes} min sur {channel}",
     "RECORDING_MISSED": "Enregistrement manqué : {title}",
-    "RECORDING_INCOMPLETE": "Enregistrement incomplet : {title}"
+    "RECORDING_INCOMPLETE": "Enregistrement incomplet : {title}",
+    "RECORDING_LOW_SPACE": "L’espace risque de manquer pour l’enregistrement : {title}"
   }
 }

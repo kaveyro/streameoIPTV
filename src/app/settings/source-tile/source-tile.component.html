@@ -133,7 +133,12 @@
           *ngTemplateOutlet="infoButton; context: { $implicit: 'SOURCE.MAX_STREAMS_TOOLTIP' }"
         ></ng-container>
       </dt>
-      <dd *ngIf="!editing" class="wrap-text selectable">{{ source?.max_streams || "1" }}</dd>
+      <dd *ngIf="!editing" class="wrap-text selectable">
+        <ng-container *ngIf="!source?.max_streams && source?.provider_streams as count; else limit">
+          {{ "SOURCE.MAX_STREAMS_PROVIDER" | translate: { count } }}
+        </ng-container>
+        <ng-template #limit>{{ source?.max_streams || "1" }}</ng-template>
+      </dd>
       <dd *ngIf="editing">
         <input
           class="form-control form-control-sm field-narrow"
@@ -145,7 +150,7 @@
           [attr.aria-invalid]="!maxStreamsValid"
           [class.is-invalid]="!maxStreamsValid"
           [(ngModel)]="editableSource.max_streams"
-          [placeholder]="1"
+          [placeholder]="source?.provider_streams || 1"
         />
         <div class="invalid-feedback d-block" *ngIf="!maxStreamsValid" role="alert">
           {{ "SOURCE.MAX_STREAMS_INVALID" | translate }}

@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Bekliyor",
     "CONFLICT_TITLE": "Yeterli yayın yok",
     "CONFLICT_BODY": "{{source}} en fazla {{max}} yayına izin veriyor; o saatte {{count}} başka kayıt çalışıyor. Yine de planlansın mı?",
-    "CONFLICT_CONFIRM": "Yine de planla"
+    "CONFLICT_CONFIRM": "Yine de planla",
+    "STATUS_INCOMPLETE": "Eksik",
+    "REASON_MISSED": "Uygulama kapalıydı veya bilgisayar açık değildi.",
+    "REASON_DISK_FULL": "Sürücü dolu.",
+    "REASON_DENIED": "Sağlayıcı erişimi reddetti. Aboneliğin süresi dolmuş olabilir.",
+    "REASON_NOT_FOUND": "Kanal sağlayıcıda kullanılamıyor.",
+    "REASON_BUSY": "Hesabın tüm bağlantıları kullanımdaydı.",
+    "REASON_SERVER": "Sağlayıcının sunucusunda bir hata oluştu.",
+    "REASON_NETWORK": "Bağlantı kesildi.",
+    "REASON_NO_DATA": "Kanaldan görüntü gelmedi.",
+    "REASON_NO_FFMPEG": "ffmpeg yüklü değil.",
+    "SPACE_TITLE": "Yer az",
+    "SPACE_BODY": "{{free}} boş; o zamana kadar planlanan kayıtlar yaklaşık {{needed}} kadar yer kaplar. Yine de planlansın mı?"
   },
   "SORT": {
     "SORT": "Sırala",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Bu bağlantı bir Xtream girişi içeriyor. Xtream kaynağı olarak sağlayıcınızın EPG'sini, kaçırılan programlar için catch-up'ı ve sezonlara göre dizileri alırsınız.",
     "CONVERT_TO_XTREAM": "Xtream'e dönüştür",
     "CONVERTING": "Dönüştürülüyor…",
-    "MAX_STREAMS_INVALID": "En az 1 olan bir tam sayı girin"
+    "MAX_STREAMS_INVALID": "En az 1 olan bir tam sayı girin",
+    "MAX_STREAMS_PROVIDER": "{{count}} (sağlayıcıdan)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Kaydın kaydedileceği yeri seçin",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "İptal",
     "REMINDER_SOON_BODY": "{minutes} dk sonra {channel} kanalında başlıyor",
     "RECORDING_MISSED": "Kayıt kaçırıldı: {title}",
-    "RECORDING_INCOMPLETE": "Kayıt eksik: {title}"
+    "RECORDING_INCOMPLETE": "Kayıt eksik: {title}",
+    "RECORDING_LOW_SPACE": "Kayıt için yer yetmeyebilir: {title}"
   }
 }

@@ -17,6 +17,7 @@ export const NATIVE_STRING_KEYS: Record<string, string> = {
   "NATIVE.RECORDING_FAILED": "recording_failed",
   "NATIVE.RECORDING_MISSED": "recording_missed",
   "NATIVE.RECORDING_INCOMPLETE": "recording_incomplete",
+  "NATIVE.RECORDING_LOW_SPACE": "recording_low_space",
   "NATIVE.SCHEDULED_PROGRAM": "scheduled_program",
   "NATIVE.LOCAL_LIVESTREAM": "local_livestream",
   "NATIVE.QUIT_TITLE": "quit_title",

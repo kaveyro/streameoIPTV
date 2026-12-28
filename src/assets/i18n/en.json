@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Pending",
     "CONFLICT_TITLE": "Not enough streams",
     "CONFLICT_BODY": "{{source}} allows {{max}} streams; {{count}} other recordings run at that time. Schedule anyway?",
-    "CONFLICT_CONFIRM": "Schedule anyway"
+    "CONFLICT_CONFIRM": "Schedule anyway",
+    "STATUS_INCOMPLETE": "Incomplete",
+    "REASON_MISSED": "The app was closed or the computer was off.",
+    "REASON_DISK_FULL": "The drive is full.",
+    "REASON_DENIED": "The provider refused access. The subscription may have expired.",
+    "REASON_NOT_FOUND": "The provider does not offer the channel right now.",
+    "REASON_BUSY": "All connections of the account were in use.",
+    "REASON_SERVER": "The provider’s server had an error.",
+    "REASON_NETWORK": "The connection was lost.",
+    "REASON_NO_DATA": "The channel sent no picture.",
+    "REASON_NO_FFMPEG": "ffmpeg is not installed.",
+    "SPACE_TITLE": "Not enough space",
+    "SPACE_BODY": "{{free}} are free; the recordings scheduled until then take up to about {{needed}}. Schedule anyway?"
   },
   "SORT": {
     "SORT": "Sort",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "This link contains an Xtream login. As an Xtream source you get your provider's EPG, catch-up for missed programmes and series sorted by season.",
     "CONVERT_TO_XTREAM": "Convert to Xtream",
     "CONVERTING": "Converting…",
-    "MAX_STREAMS_INVALID": "Enter a whole number of at least 1"
+    "MAX_STREAMS_INVALID": "Enter a whole number of at least 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (from the provider)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Select where to save recording",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Cancel",
     "REMINDER_SOON_BODY": "Starts in {minutes} min on {channel}",
     "RECORDING_MISSED": "Recording missed: {title}",
-    "RECORDING_INCOMPLETE": "Recording incomplete: {title}"
+    "RECORDING_INCOMPLETE": "Recording incomplete: {title}",
+    "RECORDING_LOW_SPACE": "The drive may be full before this recording ends: {title}"
   }
 }

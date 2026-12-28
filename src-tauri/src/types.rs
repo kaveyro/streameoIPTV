@@ -89,10 +89,26 @@ pub struct Source {
     pub use_tvg_id: Option<bool>,
     pub enabled: bool,
     pub user_agent: Option<String>,
+    /// Set by the user; see [`Source::stream_limit`].
     pub max_streams: Option<u8>,
+    /// Connections the provider says the account has.
+    #[serde(default)]
+    pub provider_streams: Option<u8>,
     pub stream_user_agent: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_updated: Option<i64>,
+}
+
+impl Source {
+    /// How many streams may run at once: what the user set, else what the
+    /// provider says, else one.
+    pub fn stream_limit(&self) -> usize {
+        [self.max_streams, self.provider_streams]
+            .into_iter()
+            .flatten()
+            .find(|n| *n > 0)
+            .map_or(1, usize::from)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
@@ -102,7 +118,10 @@ pub struct XtreamStatus {
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
 pub struct XtreamStatusUserInfo {
+    #[serde(default)]
     pub exp_date: serde_json::Value,
+    #[serde(default)]
+    pub max_connections: serde_json::Value,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
@@ -254,6 +273,9 @@ pub struct ScheduledRecording {
     pub start_timestamp: i64,
     pub end_timestamp: i64,
     pub status: u8,
+    /// Why it failed, see `recording_files::reason`.
+    #[serde(default)]
+    pub error: Option<String>,
     /// Filled by the listing queries only.
     #[serde(default)]
     pub channel_name: Option<String>,

@@ -131,7 +131,19 @@
     "STATUS_PENDING": "În așteptare",
     "CONFLICT_TITLE": "Fluxuri insuficiente",
     "CONFLICT_BODY": "{{source}} permite {{max}} fluxuri; la acea oră rulează alte {{count}} înregistrări. Programezi oricum?",
-    "CONFLICT_CONFIRM": "Programează oricum"
+    "CONFLICT_CONFIRM": "Programează oricum",
+    "STATUS_INCOMPLETE": "Incompletă",
+    "REASON_MISSED": "Aplicația era închisă sau computerul oprit.",
+    "REASON_DISK_FULL": "Unitatea este plină.",
+    "REASON_DENIED": "Furnizorul a refuzat accesul. Poate că abonamentul a expirat.",
+    "REASON_NOT_FOUND": "Canalul nu este disponibil la furnizor.",
+    "REASON_BUSY": "Toate conexiunile contului erau folosite.",
+    "REASON_SERVER": "Serverul furnizorului a avut o eroare.",
+    "REASON_NETWORK": "Conexiunea s-a întrerupt.",
+    "REASON_NO_DATA": "Canalul nu a trimis imagine.",
+    "REASON_NO_FFMPEG": "ffmpeg nu este instalat.",
+    "SPACE_TITLE": "Spațiu insuficient",
+    "SPACE_BODY": "Sunt liberi {{free}}; înregistrările programate până atunci ocupă până la aproximativ {{needed}}. Programezi totuși?"
   },
   "SORT": {
     "SORT": "Sortează",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Acest link conține o autentificare Xtream. Ca sursă Xtream primești EPG-ul furnizorului, catch-up pentru emisiunile ratate și seriale pe sezoane.",
     "CONVERT_TO_XTREAM": "Convertește în Xtream",
     "CONVERTING": "Se convertește…",
-    "MAX_STREAMS_INVALID": "Introduceți un număr întreg de cel puțin 1"
+    "MAX_STREAMS_INVALID": "Introduceți un număr întreg de cel puțin 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (de la furnizor)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Selectează unde se salvează înregistrarea",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Anulează",
     "REMINDER_SOON_BODY": "Începe în {minutes} min pe {channel}",
     "RECORDING_MISSED": "Înregistrare ratată: {title}",
-    "RECORDING_INCOMPLETE": "Înregistrare incompletă: {title}"
+    "RECORDING_INCOMPLETE": "Înregistrare incompletă: {title}",
+    "RECORDING_LOW_SPACE": "S-ar putea să nu fie destul spațiu pentru înregistrare: {title}"
   }
 }

@@ -131,7 +131,19 @@
     "STATUS_PENDING": "In attesa",
     "CONFLICT_TITLE": "Stream insufficienti",
     "CONFLICT_BODY": "{{source}} consente {{max}} stream; in quel momento sono in corso {{count}} altre registrazioni. Programmare comunque?",
-    "CONFLICT_CONFIRM": "Programma comunque"
+    "CONFLICT_CONFIRM": "Programma comunque",
+    "STATUS_INCOMPLETE": "Incompleta",
+    "REASON_MISSED": "L’app era chiusa o il computer spento.",
+    "REASON_DISK_FULL": "Il disco è pieno.",
+    "REASON_DENIED": "Il fornitore ha negato l’accesso. Forse l’abbonamento è scaduto.",
+    "REASON_NOT_FOUND": "Il canale non è disponibile presso il fornitore.",
+    "REASON_BUSY": "Tutte le connessioni dell’account erano in uso.",
+    "REASON_SERVER": "Il server del fornitore ha avuto un errore.",
+    "REASON_NETWORK": "La connessione si è interrotta.",
+    "REASON_NO_DATA": "Il canale non ha inviato immagini.",
+    "REASON_NO_FFMPEG": "ffmpeg non è installato.",
+    "SPACE_TITLE": "Spazio insufficiente",
+    "SPACE_BODY": "Sono liberi {{free}}; le registrazioni previste fino ad allora occupano fino a circa {{needed}}. Programmare comunque?"
   },
   "SORT": {
     "SORT": "Ordina",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Questo link contiene un login Xtream. Come fonte Xtream ottieni l’EPG del tuo provider, il catch-up per i programmi persi e le serie divise per stagione.",
     "CONVERT_TO_XTREAM": "Converti in Xtream",
     "CONVERTING": "Conversione…",
-    "MAX_STREAMS_INVALID": "Inserisci un numero intero di almeno 1"
+    "MAX_STREAMS_INVALID": "Inserisci un numero intero di almeno 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (dal fornitore)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Seleziona dove salvare la registrazione",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Annulla",
     "REMINDER_SOON_BODY": "Inizia tra {minutes} min su {channel}",
     "RECORDING_MISSED": "Registrazione persa: {title}",
-    "RECORDING_INCOMPLETE": "Registrazione incompleta: {title}"
+    "RECORDING_INCOMPLETE": "Registrazione incompleta: {title}",
+    "RECORDING_LOW_SPACE": "Lo spazio potrebbe non bastare per la registrazione: {title}"
   }
 }

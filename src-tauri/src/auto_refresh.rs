@@ -96,6 +96,7 @@ async fn refresh_xmltv_if_due(app: &AppHandle) {
         .unwrap_or(XMLTV_DEFAULT_HOURS);
     match crate::xmltv::refresh_if_due(hours * 3600).await {
         Ok(true) => {
+            crate::epg::follow_guide().await;
             if let Err(e) = app.emit(XMLTV_REFRESHED_EVENT, ()) {
                 log(format!("failed to emit {XMLTV_REFRESHED_EVENT}: {e:?}"));
             }

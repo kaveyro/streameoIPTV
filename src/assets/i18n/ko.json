@@ -131,7 +131,19 @@
     "STATUS_PENDING": "대기 중",
     "CONFLICT_TITLE": "스트림이 부족합니다",
     "CONFLICT_BODY": "{{source}}은(는) 스트림 {{max}}개를 허용합니다. 그 시간에 다른 녹화 {{count}}개가 진행됩니다. 그래도 예약할까요?",
-    "CONFLICT_CONFIRM": "그래도 예약"
+    "CONFLICT_CONFIRM": "그래도 예약",
+    "STATUS_INCOMPLETE": "불완전",
+    "REASON_MISSED": "앱이 닫혀 있었거나 컴퓨터가 꺼져 있었습니다.",
+    "REASON_DISK_FULL": "드라이브가 가득 찼습니다.",
+    "REASON_DENIED": "제공업체가 접근을 거부했습니다. 구독이 만료되었을 수 있습니다.",
+    "REASON_NOT_FOUND": "제공업체에서 이 채널을 이용할 수 없습니다.",
+    "REASON_BUSY": "계정의 모든 연결이 사용 중이었습니다.",
+    "REASON_SERVER": "제공업체 서버에 오류가 있었습니다.",
+    "REASON_NETWORK": "연결이 끊어졌습니다.",
+    "REASON_NO_DATA": "채널에서 영상이 오지 않았습니다.",
+    "REASON_NO_FFMPEG": "ffmpeg가 설치되어 있지 않습니다.",
+    "SPACE_TITLE": "공간 부족",
+    "SPACE_BODY": "{{free}}가 남아 있으며, 그때까지 예약된 녹화에는 최대 약 {{needed}}가 필요합니다. 그래도 예약할까요?"
   },
   "SORT": {
     "SORT": "정렬",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "이 링크에는 Xtream 로그인이 포함되어 있습니다. Xtream 소스로 사용하면 제공업체의 EPG, 놓친 프로그램 다시보기, 시즌별 시리즈를 이용할 수 있습니다.",
     "CONVERT_TO_XTREAM": "Xtream으로 변환",
     "CONVERTING": "변환 중…",
-    "MAX_STREAMS_INVALID": "1 이상의 정수를 입력하세요"
+    "MAX_STREAMS_INVALID": "1 이상의 정수를 입력하세요",
+    "MAX_STREAMS_PROVIDER": "{{count}} (제공업체 기준)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "녹화를 저장할 위치 선택",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "취소",
     "REMINDER_SOON_BODY": "{minutes}분 후 {channel}에서 시작",
     "RECORDING_MISSED": "녹화를 놓쳤습니다: {title}",
-    "RECORDING_INCOMPLETE": "녹화가 불완전합니다: {title}"
+    "RECORDING_INCOMPLETE": "녹화가 불완전합니다: {title}",
+    "RECORDING_LOW_SPACE": "녹화가 끝나기 전에 드라이브가 가득 찰 수 있습니다: {title}"
   }
 }

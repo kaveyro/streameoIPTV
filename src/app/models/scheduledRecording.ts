@@ -12,6 +12,8 @@ export interface ScheduledRecording {
   start_timestamp: number;
   end_timestamp: number;
   status: RecordingStatus;
+  /// Why it failed: a reason, or "incomplete:<reason>" when there is a file.
+  error?: string;
   /// Only filled by get_recording_schedule / get_scheduled_recordings.
   channel_name?: string;
 }

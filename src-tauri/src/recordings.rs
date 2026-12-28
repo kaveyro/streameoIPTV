@@ -23,7 +23,7 @@ pub struct RecordingFile {
     pub recording: bool,
 }
 
-fn recording_dir() -> Result<PathBuf> {
+pub fn recording_dir() -> Result<PathBuf> {
     let dir = match get_settings()?.recording_path {
         Some(path) if !path.trim().is_empty() => path,
         _ => get_default_record_path()?,

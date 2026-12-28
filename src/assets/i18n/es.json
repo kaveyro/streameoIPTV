@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Pendiente",
     "CONFLICT_TITLE": "No hay suficientes streams",
     "CONFLICT_BODY": "{{source}} permite {{max}} streams; a esa hora hay {{count}} grabaciones más. ¿Programar de todos modos?",
-    "CONFLICT_CONFIRM": "Programar de todos modos"
+    "CONFLICT_CONFIRM": "Programar de todos modos",
+    "STATUS_INCOMPLETE": "Incompleta",
+    "REASON_MISSED": "La aplicación estaba cerrada o el ordenador apagado.",
+    "REASON_DISK_FULL": "La unidad está llena.",
+    "REASON_DENIED": "El proveedor denegó el acceso. Puede que la suscripción haya caducado.",
+    "REASON_NOT_FOUND": "El canal no está disponible en el proveedor.",
+    "REASON_BUSY": "Todas las conexiones de la cuenta estaban en uso.",
+    "REASON_SERVER": "El servidor del proveedor tuvo un error.",
+    "REASON_NETWORK": "Se perdió la conexión.",
+    "REASON_NO_DATA": "El canal no envió imagen.",
+    "REASON_NO_FFMPEG": "ffmpeg no está instalado.",
+    "SPACE_TITLE": "Poco espacio",
+    "SPACE_BODY": "Quedan {{free}} libres; las grabaciones programadas hasta entonces ocupan hasta unos {{needed}}. ¿Programar de todos modos?"
   },
   "SORT": {
     "SORT": "Ordenar",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Este enlace contiene un inicio de sesión Xtream. Como fuente Xtream obtienes la EPG de tu proveedor, catch-up para los programas que te perdiste y series por temporadas.",
     "CONVERT_TO_XTREAM": "Convertir a Xtream",
     "CONVERTING": "Convirtiendo…",
-    "MAX_STREAMS_INVALID": "Introduce un número entero de al menos 1"
+    "MAX_STREAMS_INVALID": "Introduce un número entero de al menos 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (del proveedor)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Selecciona dónde guardar la grabación",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Cancelar",
     "REMINDER_SOON_BODY": "Empieza en {minutes} min en {channel}",
     "RECORDING_MISSED": "Grabación perdida: {title}",
-    "RECORDING_INCOMPLETE": "Grabación incompleta: {title}"
+    "RECORDING_INCOMPLETE": "Grabación incompleta: {title}",
+    "RECORDING_LOW_SPACE": "Puede que no haya espacio suficiente para la grabación: {title}"
   }
 }

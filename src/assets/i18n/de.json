@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Ausstehend",
     "CONFLICT_TITLE": "Nicht genug Streams",
     "CONFLICT_BODY": "{{source}} erlaubt {{max}} Streams; zu dieser Zeit laufen {{count}} andere Aufnahmen. Trotzdem planen?",
-    "CONFLICT_CONFIRM": "Trotzdem planen"
+    "CONFLICT_CONFIRM": "Trotzdem planen",
+    "STATUS_INCOMPLETE": "Unvollständig",
+    "REASON_MISSED": "Die App war geschlossen oder der Computer aus.",
+    "REASON_DISK_FULL": "Das Laufwerk ist voll.",
+    "REASON_DENIED": "Der Anbieter hat den Zugriff verweigert. Vielleicht ist der Zugang abgelaufen.",
+    "REASON_NOT_FOUND": "Der Sender ist beim Anbieter nicht erreichbar.",
+    "REASON_BUSY": "Alle Verbindungen des Zugangs waren belegt.",
+    "REASON_SERVER": "Beim Anbieter gab es eine Störung.",
+    "REASON_NETWORK": "Die Verbindung wurde unterbrochen.",
+    "REASON_NO_DATA": "Der Sender hat kein Bild geliefert.",
+    "REASON_NO_FFMPEG": "ffmpeg ist nicht installiert.",
+    "SPACE_TITLE": "Speicherplatz wird knapp",
+    "SPACE_BODY": "Es sind noch {{free}} frei, die bis dahin geplanten Aufnahmen brauchen bis zu etwa {{needed}}. Trotzdem planen?"
   },
   "SORT": {
     "SORT": "Sortieren",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Dieser Link enthält einen Xtream-Login. Als Xtream-Quelle bekommst du die Programmdaten deines Anbieters, Catch-up für verpasste Sendungen und Serien nach Staffeln.",
     "CONVERT_TO_XTREAM": "In Xtream umwandeln",
     "CONVERTING": "Wird umgewandelt…",
-    "MAX_STREAMS_INVALID": "Gib eine ganze Zahl ab 1 ein"
+    "MAX_STREAMS_INVALID": "Gib eine ganze Zahl ab 1 ein",
+    "MAX_STREAMS_PROVIDER": "{{count}} (vom Anbieter)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Speicherort für die Aufnahme auswählen",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Abbrechen",
     "REMINDER_SOON_BODY": "Beginnt in {minutes} Min. auf {channel}",
     "RECORDING_MISSED": "Aufnahme verpasst: {title}",
-    "RECORDING_INCOMPLETE": "Aufnahme unvollständig: {title}"
+    "RECORDING_INCOMPLETE": "Aufnahme unvollständig: {title}",
+    "RECORDING_LOW_SPACE": "Der Speicherplatz reicht vielleicht nicht für die Aufnahme: {title}"
   }
 }

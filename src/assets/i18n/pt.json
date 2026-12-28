@@ -131,7 +131,19 @@
     "STATUS_PENDING": "Pendente",
     "CONFLICT_TITLE": "Streams insuficientes",
     "CONFLICT_BODY": "{{source}} permite {{max}} streams; {{count}} outras gravações decorrem a essa hora. Agendar mesmo assim?",
-    "CONFLICT_CONFIRM": "Agendar mesmo assim"
+    "CONFLICT_CONFIRM": "Agendar mesmo assim",
+    "STATUS_INCOMPLETE": "Incompleta",
+    "REASON_MISSED": "O app estava fechado ou o computador desligado.",
+    "REASON_DISK_FULL": "A unidade está cheia.",
+    "REASON_DENIED": "O fornecedor recusou o acesso. A subscrição pode ter expirado.",
+    "REASON_NOT_FOUND": "O canal não está disponível no fornecedor.",
+    "REASON_BUSY": "Todas as ligações da conta estavam em uso.",
+    "REASON_SERVER": "O servidor do fornecedor teve um erro.",
+    "REASON_NETWORK": "A ligação foi interrompida.",
+    "REASON_NO_DATA": "O canal não enviou imagem.",
+    "REASON_NO_FFMPEG": "O ffmpeg não está instalado.",
+    "SPACE_TITLE": "Pouco espaço",
+    "SPACE_BODY": "Há {{free}} livres; as gravações agendadas até lá ocupam até cerca de {{needed}}. Agendar mesmo assim?"
   },
   "SORT": {
     "SORT": "Ordenar",
@@ -585,7 +597,8 @@
     "XTREAM_HINT": "Este link contém um login Xtream. Como fonte Xtream, você obtém o EPG do seu provedor, catch-up para programas perdidos e séries por temporada.",
     "CONVERT_TO_XTREAM": "Converter para Xtream",
     "CONVERTING": "Convertendo…",
-    "MAX_STREAMS_INVALID": "Introduza um número inteiro igual ou superior a 1"
+    "MAX_STREAMS_INVALID": "Introduza um número inteiro igual ou superior a 1",
+    "MAX_STREAMS_PROVIDER": "{{count}} (do fornecedor)"
   },
   "DIALOG": {
     "SAVE_RECORDING": "Selecione onde guardar a gravação",
@@ -964,6 +977,7 @@
     "QUIT_CANCEL": "Cancelar",
     "REMINDER_SOON_BODY": "Começa em {minutes} min em {channel}",
     "RECORDING_MISSED": "Gravação perdida: {title}",
-    "RECORDING_INCOMPLETE": "Gravação incompleta: {title}"
+    "RECORDING_INCOMPLETE": "Gravação incompleta: {title}",
+    "RECORDING_LOW_SPACE": "Pode não haver espaço suficiente para a gravação: {title}"
   }
 }

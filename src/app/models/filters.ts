@@ -20,4 +20,7 @@ export class Filters {
   /// Favorites view only: show this favorites list instead of the favorites
   /// (with SortType.custom in the list's own order).
   public favorite_list?: number;
+  /// History view only: movies and episodes that were started but not
+  /// finished, the latest episode per series, most recent first.
+  public continue_watching?: boolean;
 }

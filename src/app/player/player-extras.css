@@ -1,4 +1,4 @@
-/* Side list additions (a separate sheet to keep each under the component
+/* Side list and bar additions (a separate sheet to keep each under the component
    style budget). */
 
 /* The channel number before the logo: the number to type for it. Always
@@ -14,4 +14,22 @@
 
 .player-list-item.active .pli-num {
   color: inherit;
+}
+
+/* Sleep timer running, live stream rewound: what is not as usual stands out. */
+.pbtn-on,
+.pbtn-live {
+  flex-shrink: 0;
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.pbtn-live,
+.psleep {
+  white-space: nowrap;
+}
+
+.psleep {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
 }

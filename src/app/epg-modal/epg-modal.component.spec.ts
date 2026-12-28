@@ -55,6 +55,32 @@ describe("EpgModalComponent", () => {
     expect(component.filteredEPGs.map((e) => e.title)).toEqual(["p" + today]);
   });
 
+  it("lists the programme running into the day from the day before", () => {
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    const day = midnight.getTime() / 1000;
+    const programme = (title: string, start: number, end: number) => ({
+      epg_id: title,
+      title,
+      description: "",
+      start_time: "",
+      start_timestamp: start,
+      end_time: "",
+      end_timestamp: end,
+      has_archive: false,
+      now_playing: false,
+    });
+    component.epg = [
+      programme("over", day - 7200, day),
+      programme("late", day - 1800, day + 1800),
+      programme("early", day + 1800, day + 3600),
+    ];
+    component.filterEPGs();
+    expect(component.filteredEPGs.map((e) => e.title)).toEqual(["late", "early"]);
+    component.prev();
+    expect(component.filteredEPGs.map((e) => e.title)).toEqual(["over", "late"]);
+  });
+
   it("goes only to days the programmes reach and back with Today", () => {
     const at = (days: number, hour: number) => {
       const date = new Date();

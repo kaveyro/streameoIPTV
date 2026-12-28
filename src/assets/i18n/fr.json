@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Toujours demander où enregistrer les téléchargements",
       "ALWAYS_ASK_DESC": "Ouvre une boîte de dialogue de fichier pour chaque téléchargement et enregistrement. Remplace le chemin d'enregistrement.",
       "RESET_DEFAULT": "Par défaut",
-      "RESET_DEFAULT_TOOLTIP": "Enregistrer de nouveau dans le dossier par défaut"
+      "RESET_DEFAULT_TOOLTIP": "Enregistrer de nouveau dans le dossier par défaut",
+      "LEAD": "Commencer l’enregistrement plus tôt",
+      "LEAD_DESC": "Les enregistrements programmés commencent ce nombre de minutes avant l’émission.",
+      "TRAIL": "Terminer l’enregistrement plus tard",
+      "TRAIL_DESC": "Les enregistrements programmés se terminent ce nombre de minutes après l’émission, au cas où elle déborderait."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Port de re-stream",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Sauvegarder la base de données",
-      "BACKUP_DESC": "Enregistre toutes les sources, chaînes, favoris et paramètres dans un fichier.",
+      "BACKUP_DESC": "Enregistre toutes les sources, chaînes, favoris, listes de favoris, associations de guide, positions de reprise et paramètres dans un fichier.",
       "BACKUP_BTN": "Sauvegarder",
       "RESTORE": "Restaurer la base de données",
       "RESTORE_DESC": "Remplace toutes les données actuelles par une sauvegarde enregistrée précédemment.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} est couvert par {{count}} sources – les sources en double ne font que ralentir l’actualisation.",
       "REFRESHING": "Actualisation…",
       "STATUS_LOADING": "Chargement…",
-      "REMOVED_UNDO": "Source XMLTV supprimée. Cliquez ici pour annuler"
+      "REMOVED_UNDO": "Source XMLTV supprimée. Cliquez ici pour annuler",
+      "UNMATCHED": "Chaînes sans guide",
+      "UNMATCHED_DESC": "Propose des guides au nom similaire ; un clic associe le guide à toutes les variantes de la chaîne.",
+      "UNMATCHED_SHOW": "Afficher les chaînes",
+      "UNMATCHED_NONE": "Aucune chaîne sans guide.",
+      "UNMATCHED_ASSIGN": "Associer le guide {{guide}} à {{name}}"
     },
     "PARENTAL": {
       "DESC": "Protégez des groupes par un code PIN. Les groupes verrouillés et leurs chaînes restent masqués jusqu'à la saisie du code PIN via le bouton cadenas de la page d'accueil. Verrouillez un groupe depuis son menu contextuel dans Catégories.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Échap : quitter le plein écran",
     "ERROR_RETRY_HINT": "Entrée : réessayer",
     "ERROR_LAST_HINT": "Retour arrière : chaîne précédente",
-    "RECORDING_SOURCE_BUSY": "L’enregistrement « {{title}} » a commencé et a besoin de la connexion – cette chaîne peut s’arrêter."
+    "RECORDING_SOURCE_BUSY": "L’enregistrement « {{title}} » a commencé et a besoin de la connexion – cette chaîne peut s’arrêter.",
+    "RECONNECTING": "Reconnexion…",
+    "BACK_TO_LIVE": "Retour au direct (Fin)",
+    "SLEEP_TIMER": "Minuterie de veille (T)",
+    "SLEEP_SET": "Minuterie de veille : {{minutes}} min",
+    "SLEEP_OFF": "Minuterie de veille désactivée",
+    "SLEEP_SOON": "La lecture s’arrête dans 1 minute – T : 15 minutes de plus"
   },
   "GUIDE": {
     "CHANNEL": "Chaîne",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Recharger le programme de {{name}}",
     "PROGRAMME_LABEL": "{{channel}} : {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Enregistrement programmé",
-    "STATE_REMINDER_SET": "Rappel activé"
+    "STATE_REMINDER_SET": "Rappel activé",
+    "CHANNELS_LABEL": "Chaînes affichées dans le guide",
+    "ALL_CHANNELS": "Toutes les chaînes"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} enregistrements ou téléchargements sont en cours ou imminents. Quitter les arrête ; un programme encore diffusé sera enregistré à nouveau au prochain démarrage.",
     "QUIT_CONFIRM": "Quitter",
     "QUIT_CANCEL": "Annuler",
-    "REMINDER_SOON_BODY": "Commence dans {minutes} min sur {channel}"
+    "REMINDER_SOON_BODY": "Commence dans {minutes} min sur {channel}",
+    "RECORDING_MISSED": "Enregistrement manqué : {title}",
+    "RECORDING_INCOMPLETE": "Enregistrement incomplet : {title}"
   }
 }

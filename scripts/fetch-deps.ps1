@@ -4,11 +4,17 @@
   yt-dlp.exe) into src-tauri/deps.
 
 .DESCRIPTION
-  Fixed versions from their official GitHub releases, each checked against the
-  SHA256 digest GitHub publishes for the release asset. Bump a version by
-  updating its URL and digest together:
+  Fixed versions from GitHub releases, each checked against the SHA256 digest
+  GitHub publishes for the release asset. Bump a version by updating its URL
+  and digest together:
 
     gh api repos/<owner>/<repo>/releases/tags/<tag> --jq '.assets[] | {name, digest}'
+
+  mpv comes out of our own v1.6.0 installer: the project that builds it
+  (https://github.com/zhongfly/mpv-winbuild, here 2026-09-30, mpv commit
+  3186d369f9) deletes its releases after a few weeks, and a build pinned to
+  one stops working. To bump it, take a current release from there once; the
+  next installer then serves as the source. Unpacking it needs 7-Zip.
 
   Used by the release workflow and for local builds. Existing files are only
   replaced with -Force.
@@ -38,8 +44,8 @@ $downloads = @(
     },
     @{
         Name   = "mpv.exe"
-        Url    = "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-09-30-3186d369f9/mpv-x86_64-20260930-git-3186d369f9.7z"
-        Sha256 = "0abb26323a109b043697953f6a7b20471704ad1fcd75620fed5ffff67d888145"
+        Url    = "https://github.com/kaveyro/streameoIPTV/releases/download/v1.6.0/streameoIPTV_1.6.0_x64-setup.exe"
+        Sha256 = "41e755d12517e8a80c0090f97438ad201084c697fcc02d02656542891e358cfb"
         Inner  = "mpv.exe"
     }
 )
@@ -50,9 +56,15 @@ function Expand-Download([string]$archive, [string]$target) {
         Expand-Archive -LiteralPath $archive -DestinationPath $target -Force
         return
     }
-    $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+    $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+    if (-not $sevenZip) {
+        $installed = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
+        if (Test-Path $installed) { $sevenZip = $installed }
+    }
     if ($sevenZip) {
-        & $sevenZip.Source x $archive "-o$target" -y | Out-Null
+        & $sevenZip x $archive "-o$target" -y | Out-Null
+    } elseif ($archive.EndsWith(".exe")) {
+        throw "7-Zip is needed to unpack $archive (https://www.7-zip.org)"
     } else {
         # Windows' bsdtar reads 7z archives too.
         tar -xf $archive -C $target

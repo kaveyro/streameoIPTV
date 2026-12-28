@@ -1,0 +1,77 @@
+<div class="unmatched-head">
+  <div>
+    <span class="unmatched-title" id="epg-unmatched-title">{{
+      "SETTINGS.EPG.UNMATCHED" | translate
+    }}</span>
+    <div class="unmatched-desc">{{ "SETTINGS.EPG.UNMATCHED_DESC" | translate }}</div>
+  </div>
+  <button
+    *ngIf="!data"
+    type="button"
+    class="btn btn-secondary btn-sm d-inline-flex align-items-center unmatched-load"
+    [disabled]="loading"
+    [attr.aria-busy]="loading"
+    aria-describedby="epg-unmatched-title"
+    (click)="load()"
+  >
+    <span *ngIf="loading" class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+    {{ "SETTINGS.EPG.UNMATCHED_SHOW" | translate }}
+  </button>
+</div>
+
+<ng-container *ngIf="data">
+  <input
+    *ngIf="data.entries.length > 0"
+    type="search"
+    class="form-control form-control-sm unmatched-filter"
+    autocomplete="off"
+    [(ngModel)]="filterText"
+    [placeholder]="'PLAYER.FILTER_PLACEHOLDER' | translate"
+    [attr.aria-label]="'PLAYER.FILTER_CHANNELS' | translate"
+  />
+  <ul
+    *ngIf="visible.length > 0; else nothing"
+    class="unmatched-list"
+    aria-labelledby="epg-unmatched-title"
+  >
+    <li *ngFor="let entry of visible" class="unmatched-item">
+      <div class="unmatched-label">
+        {{ entry.label }}
+        <div *ngIf="names(entry) as names" class="unmatched-names" [title]="names">{{ names }}</div>
+      </div>
+      <div class="unmatched-actions">
+        <button
+          *ngFor="let suggestion of entry.suggestions"
+          type="button"
+          class="btn btn-outline-primary btn-sm"
+          [disabled]="!!busy"
+          [title]="suggestion.id"
+          [attr.aria-label]="
+            'SETTINGS.EPG.UNMATCHED_ASSIGN'
+              | translate: { guide: suggestion.name || suggestion.id, name: entry.label }
+          "
+          (click)="assign(entry, suggestion.id)"
+        >
+          {{ suggestion.name || suggestion.id }}
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm unmatched-manual"
+          [disabled]="!!busy"
+          [attr.aria-label]="('MENU.MAP_EPG' | translate) + ' ' + entry.label"
+          (click)="assignManually(entry)"
+        >
+          {{ "MENU.MAP_EPG" | translate }}
+        </button>
+      </div>
+    </li>
+  </ul>
+  <ng-template #nothing>
+    <p class="unmatched-desc">
+      {{
+        (data.entries.length > 0 ? "EMPTY.NO_CHANNELS_FOUND" : "SETTINGS.EPG.UNMATCHED_NONE")
+          | translate
+      }}
+    </p>
+  </ng-template>
+</ng-container>

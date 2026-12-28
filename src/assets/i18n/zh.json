@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "始终询问下载保存位置",
       "ALWAYS_ASK_DESC": "为每次下载和录制打开文件对话框。此项会覆盖录制路径。",
       "RESET_DEFAULT": "默认",
-      "RESET_DEFAULT_TOOLTIP": "重新将录制保存到默认文件夹"
+      "RESET_DEFAULT_TOOLTIP": "重新将录制保存到默认文件夹",
+      "LEAD": "提前开始录制",
+      "LEAD_DESC": "预定录制会在节目开始前这么多分钟开始。",
+      "TRAIL": "延后结束录制",
+      "TRAIL_DESC": "预定录制会在节目结束后这么多分钟停止，以防节目超时。"
     },
     "NETWORK": {
       "RESTREAM_PORT": "转推流端口",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "备份数据库",
-      "BACKUP_DESC": "将所有来源、频道、收藏和设置保存到文件。",
+      "BACKUP_DESC": "将所有来源、频道、收藏、收藏列表、节目指南分配、续播位置和设置保存到文件。",
       "BACKUP_BTN": "备份",
       "RESTORE": "还原数据库",
       "RESTORE_DESC": "用之前保存的备份替换所有当前数据。",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} 由 {{count}} 个源覆盖——重复的源只会让刷新变慢。",
       "REFRESHING": "正在刷新…",
       "STATUS_LOADING": "正在加载…",
-      "REMOVED_UNDO": "已移除 XMLTV 源。点击此处撤销"
+      "REMOVED_UNDO": "已移除 XMLTV 源。点击此处撤销",
+      "UNMATCHED": "没有节目指南的频道",
+      "UNMATCHED_DESC": "推荐名称相似的节目指南；单击一次即可将其分配给该频道的所有版本。",
+      "UNMATCHED_SHOW": "显示频道",
+      "UNMATCHED_NONE": "没有缺少节目指南的频道。",
+      "UNMATCHED_ASSIGN": "将节目指南 {{guide}} 分配给 {{name}}"
     },
     "PARENTAL": {
       "DESC": "用 PIN 保护分组。在主页上通过锁按钮输入 PIN 之前，已锁定的分组及其频道将保持隐藏。可在“分类”中通过分组的右键菜单锁定分组。",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc：退出全屏",
     "ERROR_RETRY_HINT": "Enter：重试",
     "ERROR_LAST_HINT": "Backspace：上一个频道",
-    "RECORDING_SOURCE_BUSY": "录制“{{title}}”已开始并需要占用连接——此频道可能会中断。"
+    "RECORDING_SOURCE_BUSY": "录制“{{title}}”已开始并需要占用连接——此频道可能会中断。",
+    "RECONNECTING": "正在重新连接…",
+    "BACK_TO_LIVE": "返回直播 (End)",
+    "SLEEP_TIMER": "睡眠定时器 (T)",
+    "SLEEP_SET": "睡眠定时器：{{minutes}} 分钟",
+    "SLEEP_OFF": "睡眠定时器已关闭",
+    "SLEEP_SOON": "播放将在 1 分钟后停止 – T：延长 15 分钟"
   },
   "GUIDE": {
     "CHANNEL": "频道",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "重新加载 {{name}} 的节目数据",
     "PROGRAMME_LABEL": "{{channel}}：{{title}}，{{time}}",
     "STATE_RECORDING_SCHEDULED": "已安排录制",
-    "STATE_REMINDER_SET": "已设置提醒"
+    "STATE_REMINDER_SET": "已设置提醒",
+    "CHANNELS_LABEL": "电视指南中显示的频道",
+    "ALL_CHANNELS": "所有频道"
   },
   "PARENTAL": {
     "CONFIRM": "确定",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "有 {count} 个录制或下载正在进行或即将开始。退出会停止它们；仍在播出的节目会在下次启动时继续录制。",
     "QUIT_CONFIRM": "退出",
     "QUIT_CANCEL": "取消",
-    "REMINDER_SOON_BODY": "{minutes} 分钟后在 {channel} 开始"
+    "REMINDER_SOON_BODY": "{minutes} 分钟后在 {channel} 开始",
+    "RECORDING_MISSED": "错过录制：{title}",
+    "RECORDING_INCOMPLETE": "录制不完整：{title}"
   }
 }

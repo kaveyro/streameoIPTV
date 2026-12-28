@@ -148,6 +148,7 @@ pub async fn play(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| crate::utils::friendly_spawn_error(MPV_BIN_NAME, e))?;
+    crate::children::guard_tokio(&cmd);
     let token = CancellationToken::new();
     let channel_id = channel.id.context("no channel id")?;
     if let Some(source_id) = source.as_ref().and_then(|s| s.id) {
@@ -309,6 +310,8 @@ pub fn get_global_mpv_args(wid: isize, ipc_pipe: &str) -> Result<Vec<String>> {
         }
     }
     args.push("--keep-open=no".to_string());
+    // The default of a minute is a long time in front of a frozen picture.
+    args.push("--network-timeout=15".to_string());
     args.push(ARG_MSG_LEVEL.to_string());
     if settings.enable_hwdec.unwrap_or(true) {
         args.push(ARG_HWDEC.to_string());

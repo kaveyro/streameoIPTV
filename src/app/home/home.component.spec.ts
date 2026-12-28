@@ -23,6 +23,8 @@ import { Router } from "@angular/router";
 import { ConfirmService } from "../confirm.service";
 import { BulkActionType } from "../models/bulkActionType";
 import { LIBRARY_SORT } from "../models/localStorage";
+import { WatchProgressService } from "../watch-progress.service";
+import { PlaybackService } from "../playback.service";
 import {
   IpcCall,
   TEST_IMPORTS,
@@ -493,6 +495,24 @@ describe("HomeComponent", () => {
       expect(component.gridLoading).toBeFalse();
     });
 
+    it("selects the range from the last selected tile with Shift", async () => {
+      await create({ search: pagedBackend(8) });
+      const select = (index: number, range = false) =>
+        component.toggleSelection(component.channels[index], range);
+      const selected = () => [...component.selection.values()].map((c) => c.id).sort();
+      // Nothing selected yet: just this one.
+      select(1, true);
+      expect(selected()).toEqual([2]);
+      select(4, true);
+      expect(selected()).toEqual([2, 3, 4, 5]);
+      // The tile clicked last is where the next range starts, also upwards.
+      select(7);
+      select(6, true);
+      expect(selected()).toEqual([2, 3, 4, 5, 7, 8]);
+      select(6);
+      expect(selected()).toEqual([2, 3, 4, 5, 8]);
+    });
+
     it("favorites the selection", async () => {
       await create({ search: pagedBackend(3), favorite_channel: null });
       component.toggleSelection(component.channels[1]);
@@ -585,11 +605,11 @@ describe("HomeComponent", () => {
     expect(element.querySelector('button[aria-label="PARENTAL.SHOW_LOCKED"]')).toBeNull();
   });
 
-  it("'continue watching' is the history restricted to movies and episodes", async () => {
+  it("'continue watching' is the history of started movies and episodes", async () => {
     await create();
     await component.switchMode(ViewMode.History, true);
     expect(lastSearch().view_type).toBe(ViewMode.History);
-    expect(lastSearch().media_types).toEqual([MediaType.movie]);
+    expect(lastSearch().continue_watching).toBeTrue();
     expect(component.isContinueWatching()).toBeTrue();
     expect(component.isMode(ViewMode.History)).toBeFalse();
     expect(component.filtersVisible()).toBeFalse();
@@ -598,6 +618,7 @@ describe("HomeComponent", () => {
 
     // The plain history keeps all media types.
     await component.switchMode(ViewMode.History);
+    expect(lastSearch().continue_watching).toBeUndefined();
     expect(lastSearch().media_types).toEqual([
       MediaType.livestream,
       MediaType.movie,
@@ -612,7 +633,302 @@ describe("HomeComponent", () => {
     const searches = callsOf(calls, "search").length;
     component.updateMediaTypes(MediaType.livestream);
     expect(callsOf(calls, "search").length).toBe(searches);
-    expect(component.filters?.media_types).toEqual([MediaType.movie]);
+    expect(component.filters?.media_types.length).toBe(3);
+  });
+
+  describe("an item finished in 'continue watching'", () => {
+    const item = (id: number): Channel => ({
+      id,
+      name: `Item ${id}`,
+      media_type: MediaType.movie,
+      source_id: 1,
+      url: `http://host/${id}.mkv`,
+    });
+    let items: Channel[];
+    const progress = (id: number, position: number | null, finished: boolean) =>
+      TestBed.inject(WatchProgressService).changed.next({
+        source_id: 1,
+        url: `http://host/${id}.mkv`,
+        position,
+        finished,
+      });
+
+    beforeEach(async () => {
+      items = [item(1), item(2), item(3)];
+      await create({ search: () => items });
+      await component.switchMode(ViewMode.History, true);
+    });
+
+    it("leaves the list, an earlier episode may take its place", async () => {
+      progress(2, 60, false);
+      expect(component.channels.length).toBe(3);
+      items = [item(1), item(7), item(3)];
+      progress(2, null, true);
+      expect(component.channels.map((c) => c.id)).toEqual([1, 3]);
+      expect(component.gridLoading).toBeFalse();
+      await settle();
+      expect(component.channels.map((c) => c.id)).toEqual([1, 7, 3]);
+    });
+
+    it("stays in the plain history", async () => {
+      await component.switchMode(ViewMode.History);
+      const searches = callsOf(calls, "search").length;
+      progress(2, null, true);
+      expect(component.channels.length).toBe(3);
+      expect(callsOf(calls, "search").length).toBe(searches);
+    });
+
+    it("leaves the player's list too, without a tile taking the focus behind it", async () => {
+      const memory = TestBed.inject(MemoryService);
+      memory.PlayerChannelList = memory.LibraryChannelList;
+      memory.PlayerVisible = true;
+      const focus = spyOn(document, "getElementById").and.callThrough();
+      items = [item(1), item(3)];
+      progress(2, null, true);
+      await settle();
+      expect(memory.PlayerChannelList.map((c) => c.id)).toEqual([1, 3]);
+      expect(focus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("more channels for the player", () => {
+    it("loads the next page of its list while the player covers the grid", async () => {
+      await create({ search: pagedBackend(80) });
+      const memory = TestBed.inject(MemoryService);
+      memory.PlayerChannelList = memory.LibraryChannelList;
+      memory.PlayerVisible = true;
+      const more = memory.LibraryListLoadMore!;
+      expect(await Promise.all([more(), more()])).toEqual([true, true]);
+      expect(callsOf(calls, "search").length).toBe(2);
+      expect(memory.PlayerChannelList.length).toBe(72);
+      expect(await memory.PlayerListLoadMore!()).toBeTrue();
+      expect(memory.PlayerChannelList.length).toBe(80);
+      expect(await memory.PlayerListLoadMore!()).toBeFalse();
+      expect(callsOf(calls, "search").length).toBe(3);
+    });
+
+    it("skips a page without anything to play", async () => {
+      const series = Array.from({ length: 36 }, (_, i) => ({
+        ...live(100 + i),
+        media_type: MediaType.serie,
+      }));
+      await create({
+        search: (args: Record<string, unknown>) =>
+          [Array.from({ length: 36 }, (_, i) => live(i + 1)), series, [live(200)]][
+            (args["filters"] as Filters).page - 1
+          ],
+      });
+      const memory = TestBed.inject(MemoryService);
+      memory.PlayerChannelList = memory.LibraryChannelList;
+      expect(await memory.LibraryListLoadMore!()).toBeTrue();
+      expect(memory.PlayerChannelList.length).toBe(37);
+    });
+
+    it("has nothing for a list that is not the library's, or when a page fails", async () => {
+      let fail = false;
+      await create({
+        search: (args: Record<string, unknown>) => {
+          if (fail) throw "offline";
+          return pagedBackend(80)(args);
+        },
+      });
+      const memory = TestBed.inject(MemoryService);
+      await TestBed.inject(PlaybackService).play(live(1), []);
+      expect(await memory.LibraryListLoadMore!()).toBeFalse();
+      expect(callsOf(calls, "search").length).toBe(1);
+      memory.PlayerChannelList = memory.LibraryChannelList;
+      fail = true;
+      expect(await memory.LibraryListLoadMore!()).toBeFalse();
+      fail = false;
+      expect(await memory.LibraryListLoadMore!()).toBeTrue();
+    });
+  });
+
+  describe("back from the guide or the recordings", () => {
+    const press = (key: string) => {
+      const event = new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true });
+      document.dispatchEvent(event);
+      return event;
+    };
+
+    it("returns to the library as it was, not a level up in it", async () => {
+      await create({ search: pagedBackend(100) });
+      await component.switchMode(ViewMode.Categories);
+      TestBed.inject(MemoryService).SetNode.next({ id: 9, name: "Kids", type: NodeType.Category });
+      await settle();
+      component.filters!.query = "a";
+      await component.loadMore(true);
+      component.toggleSelection(component.channels[0]);
+      const channels = component.channels.length;
+      component.showPanel("recordings");
+      component["libraryScrollY"] = 420;
+      const scroll = spyOn(window, "scrollTo");
+      expect(press("Escape").defaultPrevented).toBeTrue();
+      expect(component.panel).toBe("library");
+      expect(component.channels.length).toBe(channels);
+      expect(component.gridLoading).toBeFalse();
+      await settle();
+      expect(scroll.calls.first().args[0] as unknown).toEqual({ top: 420, behavior: "instant" });
+      expect(component.nodeStack.get()?.name).toBe("Kids");
+      expect(component.selection.size).toBe(1);
+      expect(lastSearch().group_id).toBe(9);
+      expect(lastSearch().query).toBe("a");
+      expect(component.channels.length).toBe(channels);
+    });
+
+    it("leaves a key the panel handled alone", async () => {
+      await create();
+      component.showPanel("guide");
+      const event = new KeyboardEvent("keydown", { key: "Escape", cancelable: true });
+      event.preventDefault();
+      document.dispatchEvent(event);
+      expect(component.panel).toBe("guide");
+    });
+
+    it("focuses the guide's own search with Ctrl+F", async () => {
+      await create();
+      const input = document.createElement("input");
+      input.id = "guide-search";
+      document.body.appendChild(input);
+      component.showPanel("guide");
+      component.focusSearch();
+      expect(document.activeElement).toBe(input);
+      input.blur();
+      component.showPanel("recordings");
+      component.focusSearch();
+      expect(component.searchFocused()).toBeFalse();
+      input.remove();
+    });
+
+    it("keeps the loaded pages when the sources are refreshed meanwhile", async () => {
+      await create({ search: pagedBackend(100) });
+      await component.loadMore(true);
+      component.showPanel("recordings");
+      TestBed.inject(MemoryService).Refresh.next(false);
+      await settle();
+      expect(component.channels.length).toBe(72);
+    });
+  });
+
+  it("opens the guide with the channels of the favorites or the list shown", async () => {
+    await create({ get_favorite_lists: [{ id: 3, name: "Evening", position: 0, count: 1 }] });
+    component.showPanel("guide");
+    expect(component.guideScope).toBeUndefined();
+    await component.switchMode(ViewMode.Favorites);
+    component.showPanel("guide");
+    expect(component.guideScope).toBe("favorites");
+    await component.switchMode(ViewMode.Favorites);
+    await component.selectFavoriteList(3);
+    component.showPanel("guide");
+    expect(component.guideScope).toBe("list:3");
+  });
+
+  describe("back from the settings", () => {
+    let handlers: Record<string, unknown>;
+    let exists: boolean;
+
+    beforeEach(async () => {
+      exists = true;
+      handlers = {
+        get_settings: { default_view: ViewMode.All },
+        search: (args: Record<string, unknown>) => (exists ? pagedBackend(100)(args) : []),
+      };
+      await create(handlers);
+      await component.switchMode(ViewMode.Categories);
+      TestBed.inject(MemoryService).SetNode.next({ id: 9, name: "Kids", type: NodeType.Category });
+      await settle();
+    });
+
+    /// The home page goes away for the settings and comes back.
+    async function comeBack(changed: Record<string, unknown> = {}) {
+      fixture.destroy();
+      calls = mockTauri({ get_sources: [source], ...handlers, ...changed });
+      fixture = TestBed.createComponent(HomeComponent);
+      component = fixture.componentInstance;
+      element = fixture.nativeElement;
+      fixture.detectChanges();
+      await settle(15);
+      fixture.detectChanges();
+    }
+
+    it("puts level, search, media types, pages and position back with new rows", async () => {
+      component.chkMovie = false;
+      component.updateMediaTypes(MediaType.movie);
+      component.filters!.query = "a";
+      await component.load();
+      await component.loadMore(true);
+      component["libraryScrollY"] = 700;
+      const scroll = spyOn(window, "scrollTo");
+      await comeBack();
+      expect(component.nodeStack.get()?.name).toBe("Kids");
+      expect(element.querySelector("nav.crumbs")).not.toBeNull();
+      expect((element.querySelector("#search") as HTMLInputElement).value).toBe("a");
+      expect(component.chkMovie).toBeFalse();
+      expect(lastSearch().view_type).toBe(ViewMode.Categories);
+      expect(lastSearch().group_id).toBe(9);
+      expect(lastSearch().query).toBe("a");
+      expect(lastSearch().media_types).toEqual([MediaType.livestream, MediaType.serie]);
+      expect(lastSearch().page).toBe(2);
+      expect(component.channels.length).toBe(72);
+      expect(scroll.calls.mostRecent().args[0] as unknown).toEqual({
+        top: 700,
+        behavior: "instant",
+      });
+    });
+
+    it("shows the default view when the category is gone", async () => {
+      exists = false;
+      await comeBack();
+      expect(component.nodeStack.hasNodes()).toBeFalse();
+      expect(lastSearch().view_type).toBe(ViewMode.All);
+      expect(lastSearch().group_id).toBeUndefined();
+      expect(component.gridLoading).toBeFalse();
+    });
+
+    it("shows a default view changed in the settings", async () => {
+      await comeBack({ get_settings: { default_view: ViewMode.Favorites } });
+      expect(component.nodeStack.hasNodes()).toBeFalse();
+      expect(lastSearch().view_type).toBe(ViewMode.Favorites);
+    });
+
+    it("searches the sources enabled now", async () => {
+      await comeBack({ get_sources: [source, { ...source, id: 2 }] });
+      expect(lastSearch().group_id).toBe(9);
+      expect(lastSearch().source_ids).toEqual([1, 2]);
+    });
+
+    it("loads the episodes of an open series again, unless its source is gone", async () => {
+      const serie = { ...live(4), media_type: MediaType.serie, url: "123" };
+      component.channels = [serie];
+      const memory = TestBed.inject(MemoryService);
+      memory.SetNode.next({ id: 123, name: "Show", type: NodeType.Series, sourceId: 1 });
+      await settle();
+      await comeBack();
+      expect(callsOf(calls, "get_episodes").map((c) => (c.args["channel"] as Channel).id)).toEqual([
+        4,
+      ]);
+      expect(lastSearch().series_id).toBe(123);
+      await comeBack({ get_sources: [{ ...source, id: 2 }] });
+      expect(component.nodeStack.hasNodes()).toBeFalse();
+      expect(lastSearch().series_id).toBeUndefined();
+      expect(lastSearch().source_ids).toEqual([2]);
+    });
+
+    it("keeps the guide open", async () => {
+      component.showPanel("guide");
+      await comeBack();
+      expect(component.panel).toBe("guide");
+      expect(component.guideScope).toBe("group");
+      expect(component.guideGroup?.name).toBe("Kids");
+    });
+
+    it("is restored once: starting again begins with the default view", async () => {
+      await comeBack();
+      component.filters = undefined;
+      await comeBack();
+      expect(lastSearch().view_type).toBe(ViewMode.All);
+      expect(component.nodeStack.hasNodes()).toBeFalse();
+    });
   });
 
   it("shows the recordings without searching", async () => {
@@ -756,6 +1072,21 @@ describe("HomeComponent", () => {
       expect(lastSearch().page).toBe(2);
       expect(component.channels.length).toBe(72);
       expect(scroll).toHaveBeenCalled();
+    });
+
+    it("does not take the search of a category along to the level above", async () => {
+      await create({ search: tiles(3) });
+      await component.switchMode(ViewMode.Categories);
+      TestBed.inject(MemoryService).SetNode.next({ id: 9, name: "Kids", type: NodeType.Category });
+      await settle();
+      const input = element.querySelector("#search") as HTMLInputElement;
+      input.value = component.prevSearchValue = component.searchText = "inside";
+      component.filters!.query = "inside";
+      await component.goBack();
+      expect(lastSearch().query).toBe("");
+      expect(input.value).toBe("");
+      expect(component.searchText).toBe("");
+      expect(component.prevSearchValue).toBe("");
     });
   });
 

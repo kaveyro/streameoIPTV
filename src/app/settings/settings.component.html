@@ -818,6 +818,62 @@
               </div>
             </div>
           </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-title" for="set-recording-lead">{{
+                "SETTINGS.RECORDING.LEAD" | translate
+              }}</label>
+              <div class="setting-desc">{{ "SETTINGS.RECORDING.LEAD_DESC" | translate }}</div>
+            </div>
+            <div class="setting-control">
+              <div class="input-group control-input">
+                <input
+                  id="set-recording-lead"
+                  class="form-control"
+                  type="number"
+                  min="0"
+                  [max]="recordingPaddingMax"
+                  step="1"
+                  [placeholder]="recordingLeadDefault"
+                  [ngModel]="settings.recording_lead_minutes"
+                  (change)="onRecordingPaddingChange('recording_lead_minutes', $any($event.target))"
+                />
+                <span class="input-group-text">{{
+                  "SETTINGS.GENERAL.MINUTES_SHORT" | translate
+                }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-title" for="set-recording-trail">{{
+                "SETTINGS.RECORDING.TRAIL" | translate
+              }}</label>
+              <div class="setting-desc">{{ "SETTINGS.RECORDING.TRAIL_DESC" | translate }}</div>
+            </div>
+            <div class="setting-control">
+              <div class="input-group control-input">
+                <input
+                  id="set-recording-trail"
+                  class="form-control"
+                  type="number"
+                  min="0"
+                  [max]="recordingPaddingMax"
+                  step="1"
+                  [placeholder]="recordingTrailDefault"
+                  [ngModel]="settings.recording_trail_minutes"
+                  (change)="
+                    onRecordingPaddingChange('recording_trail_minutes', $any($event.target))
+                  "
+                />
+                <span class="input-group-text">{{
+                  "SETTINGS.GENERAL.MINUTES_SHORT" | translate
+                }}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -943,25 +999,9 @@
                   <div class="xmltv-item-info">
                     <div class="xmltv-url selectable" [title]="url">{{ url }}</div>
                     <ng-container *ngIf="xmltvStatus[url] as status">
-                      <div class="xmltv-status" *ngIf="status.updated">
-                        {{
-                          "SETTINGS.EPG.STATUS_LOADED"
-                            | translate: { time: (status.updated * 1000 | timeAgo) }
-                        }}
-                        ·
-                        {{
-                          "SETTINGS.EPG.STATUS_PROGRAMMES"
-                            | translate: { count: formatCount(status.programmes) }
-                        }}
-                        ·
-                        {{
-                          "SETTINGS.EPG.STATUS_CHANNELS"
-                            | translate: { count: formatCount(status.channels) }
-                        }}
-                      </div>
-                      <div class="xmltv-status xmltv-status--error" *ngIf="status.error">
-                        {{ "SETTINGS.EPG.STATUS_ERROR" | translate: { error: status.error } }}
-                      </div>
+                      <ng-container
+                        *ngTemplateOutlet="guideStatus; context: { $implicit: status }"
+                      />
                     </ng-container>
                     <div
                       class="xmltv-status"
@@ -991,9 +1031,42 @@
                   </button>
                 </li>
               </ul>
-              <ng-template #noXmltvSources>
-                <p class="setting-desc m-0">{{ "SETTINGS.EPG.NO_SOURCES" | translate }}</p>
+              <ng-template #guideStatus let-status>
+                <div class="xmltv-status" *ngIf="status.updated">
+                  {{
+                    "SETTINGS.EPG.STATUS_LOADED"
+                      | translate: { time: (status.updated * 1000 | timeAgo) }
+                  }}
+                  ·
+                  {{
+                    "SETTINGS.EPG.STATUS_PROGRAMMES"
+                      | translate: { count: formatCount(status.programmes) }
+                  }}
+                  ·
+                  {{
+                    "SETTINGS.EPG.STATUS_CHANNELS"
+                      | translate: { count: formatCount(status.channels) }
+                  }}
+                </div>
+                <div class="xmltv-status xmltv-status--error" *ngIf="status.error">
+                  {{ "SETTINGS.EPG.STATUS_ERROR" | translate: { error: status.error } }}
+                </div>
               </ng-template>
+              <ng-template #noXmltvSources>
+                <p class="setting-desc m-0" *ngIf="!providerGuides.length">
+                  {{ "SETTINGS.EPG.NO_SOURCES" | translate }}
+                </p>
+              </ng-template>
+              <ul *ngIf="providerGuides.length" class="xmltv-list">
+                <li *ngFor="let guide of providerGuides" class="xmltv-item">
+                  <div class="xmltv-item-info">
+                    <div class="xmltv-url" [title]="guide.name">{{ guide.name }} (Xtream)</div>
+                    <ng-container
+                      *ngTemplateOutlet="guideStatus; context: { $implicit: guide.status }"
+                    />
+                  </div>
+                </li>
+              </ul>
 
               <form class="xmltv-add" (ngSubmit)="addXmltvSource()" novalidate>
                 <input
@@ -1032,7 +1105,10 @@
             </div>
           </div>
 
-          <div class="setting-row" *ngIf="xmltvUrls.length && epgCoverage">
+          <div
+            class="setting-row"
+            *ngIf="(xmltvUrls.length || providerGuides.length) && epgCoverage"
+          >
             <div class="setting-info">
               <span class="setting-title">{{
                 "SETTINGS.EPG.COVERAGE"
@@ -1044,6 +1120,13 @@
               }}</span>
               <div class="setting-desc">{{ "SETTINGS.EPG.COVERAGE_HINT" | translate }}</div>
             </div>
+          </div>
+
+          <div
+            class="setting-row setting-row--stack"
+            *ngIf="(xmltvUrls.length || providerGuides.length) && epgCoverage"
+          >
+            <app-epg-unmatched (coverage)="epgCoverage = $event" />
           </div>
 
           <div class="setting-row setting-row--stack">

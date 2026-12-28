@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Always ask where to save",
       "ALWAYS_ASK_DESC": "Open a file dialog for every download and recording. Overrides the recording path.",
       "RESET_DEFAULT": "Default",
-      "RESET_DEFAULT_TOOLTIP": "Save recordings in the default folder again"
+      "RESET_DEFAULT_TOOLTIP": "Save recordings in the default folder again",
+      "LEAD": "Start recordings early",
+      "LEAD_DESC": "Scheduled recordings start this many minutes before the programme.",
+      "TRAIL": "Stop recordings late",
+      "TRAIL_DESC": "Scheduled recordings end this many minutes after the programme, in case it overruns."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Re-stream port",
@@ -311,11 +315,16 @@
       "DUPLICATE_COUNTRY": "{{country}} is covered by {{count}} sources – duplicate sources only make the refresh slower.",
       "REFRESHING": "Refreshing…",
       "STATUS_LOADING": "Loading…",
-      "REMOVED_UNDO": "XMLTV source removed. Click here to undo"
+      "REMOVED_UNDO": "XMLTV source removed. Click here to undo",
+      "UNMATCHED": "Channels without guide",
+      "UNMATCHED_DESC": "Suggests guides with a similar name; one click assigns the guide to all variants of the channel.",
+      "UNMATCHED_SHOW": "Show channels",
+      "UNMATCHED_NONE": "There are no channels without a guide.",
+      "UNMATCHED_ASSIGN": "Assign the guide {{guide}} to {{name}}"
     },
     "DATA": {
       "BACKUP": "Back up database",
-      "BACKUP_DESC": "Save all sources, channels, favorites and settings to a file.",
+      "BACKUP_DESC": "Save all sources, channels, favorites, favorites lists, guide assignments, resume positions and settings to a file.",
       "BACKUP_BTN": "Back up",
       "RESTORE": "Restore database",
       "RESTORE_DESC": "Replace all current data with a previously saved backup.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: exit full screen",
     "ERROR_RETRY_HINT": "Enter: try again",
     "ERROR_LAST_HINT": "Backspace: previous channel",
-    "RECORDING_SOURCE_BUSY": "Recording “{{title}}” started and needs the connection – this channel may stop."
+    "RECORDING_SOURCE_BUSY": "Recording “{{title}}” started and needs the connection – this channel may stop.",
+    "RECONNECTING": "Reconnecting…",
+    "BACK_TO_LIVE": "Back to live (End)",
+    "SLEEP_TIMER": "Sleep timer (T)",
+    "SLEEP_SET": "Sleep timer: {{minutes}} min",
+    "SLEEP_OFF": "Sleep timer off",
+    "SLEEP_SOON": "Playback stops in 1 minute – T: 15 more minutes"
   },
   "GUIDE": {
     "CHANNEL": "Channel",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Load the programme data of {{name}} again",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Recording scheduled",
-    "STATE_REMINDER_SET": "Reminder set"
+    "STATE_REMINDER_SET": "Reminder set",
+    "CHANNELS_LABEL": "Channels shown in the guide",
+    "ALL_CHANNELS": "All channels"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} recordings or downloads are running or due soon. Quitting stops them; a programme that is still on is recorded further on the next start.",
     "QUIT_CONFIRM": "Quit",
     "QUIT_CANCEL": "Cancel",
-    "REMINDER_SOON_BODY": "Starts in {minutes} min on {channel}"
+    "REMINDER_SOON_BODY": "Starts in {minutes} min on {channel}",
+    "RECORDING_MISSED": "Recording missed: {title}",
+    "RECORDING_INCOMPLETE": "Recording incomplete: {title}"
   }
 }

@@ -2,10 +2,12 @@ import {
   AfterViewInit,
   Component,
   ElementRef,
+  EventEmitter,
   Input,
   NgZone,
   OnDestroy,
   OnInit,
+  Output,
   QueryList,
   ViewChild,
   ViewChildren,
@@ -13,7 +15,7 @@ import {
 import { MatMenuTrigger, MatMenuModule } from "@angular/material/menu";
 import { invoke } from "@tauri-apps/api/core";
 import { TranslateService, TranslatePipe } from "@ngx-translate/core";
-import { Subscription } from "rxjs";
+import { Subject, Subscription, firstValueFrom } from "rxjs";
 import { MemoryService } from "../memory.service";
 import { ErrorService } from "../error.service";
 import { PlaybackService } from "../playback.service";
@@ -29,6 +31,15 @@ import { EpgAlert, EpgAlertAction, findEpgAlert } from "../models/epgAlert";
 import { splitCountryPrefix } from "../country-prefix";
 import { uiLocale } from "../utils";
 import { GuideEpgCache } from "./guide-epg-cache";
+import {
+  GuideScope,
+  listScope,
+  scopeListId,
+  storeGuideScope,
+  storedGuideScope,
+} from "./guide-scope";
+import { FavoriteList, FavoriteListsService } from "../favorite-lists/favorite-lists.service";
+import { NowPlayingService } from "../now-playing.service";
 import { ConfirmService } from "../confirm.service";
 import { catchUpChannel, confirmRecordingConflicts } from "../epg-modal/programme-actions";
 import { CommonModule } from "@angular/common";
@@ -61,6 +72,12 @@ export interface GuideRow {
   /// Programmes the channel has in all (also outside the time window): an
   /// empty row then says "nothing in this time" instead of "no EPG".
   epgCount?: number;
+  /// All loaded programmes, laid out again when the window moves.
+  epg?: EPG[];
+  /// Near the viewport.
+  visible?: boolean;
+  /// The programmes shown are being fetched again (they got too old).
+  refreshing?: boolean;
 }
 
 export interface GuideSlot {
@@ -90,8 +107,8 @@ export interface GuideSearchDay {
  * 24:00 plus {@link SPILL_SECONDS} for programmes running past midnight, in
  * 30 minute slots) as columns, scrolled to now. EPG data is fetched lazily
  * for the rows near the viewport, at most {@link MAX_IN_FLIGHT} at a time,
- * and cached per channel for the session. A channel's EPG holds all its
- * programmes, so going a day back or ahead only lays the cached programmes
+ * and cached per channel (GuideEpgCache). A channel's EPG holds all its
+ * programmes, so going a day back or ahead only lays the loaded programmes
  * out again.
  */
 @Component({
@@ -128,11 +145,19 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
   /// The window runs on past the day's midnight by this much, so the late
   /// programmes that cross it are shown whole.
   static readonly SPILL_SECONDS = 3 * 3600;
-  /// The end of the selected day (its midnight), without the spill.
-  private dayEnd = 0;
+  /// The midnight today began with when the window was laid out; dayOffset
+  /// counts from it.
+  private today = 0;
 
-  /// Restricts the rows to one group (the one open in the library).
+  /// The group open in the library, offered in the channel picker.
   @Input() group?: { id: number; name: string };
+  /// Which channels are listed. Undefined when opened without a context: the
+  /// group if there is one, else what was picked last.
+  @Input() scope?: GuideScope;
+  @Output() scopeChange = new EventEmitter<GuideScope>();
+  /// The favorites lists offered in the channel picker.
+  lists: FavoriteList[] = [];
+  readonly listScope = listScope;
 
   readonly slotWidth = TvGuideComponent.SLOT_WIDTH;
   rows: GuideRow[] = [];
@@ -179,6 +204,9 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private page = 0;
   private loadSeq = 0;
+  /// Bumped when the guide lists other channels.
+  private scopeSeq = 0;
+  private readonly loadDone = new Subject<void>();
   private queue: GuideRow[] = [];
   private inFlight = 0;
   private destroyed = false;
@@ -193,6 +221,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
   private searchSeq = 0;
   /// The channel list this guide last gave the player, see playChannel.
   private playerList?: Channel[];
+  private playerListMore?: Promise<boolean>;
   private searchTimer?: ReturnType<typeof setTimeout>;
   /// Country codes of the channel names, see {@link countryCode}.
   private countryCodes = new Map<string, string | undefined>();
@@ -206,11 +235,27 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
     private ngZone: NgZone,
     private host: ElementRef<HTMLElement>,
     private confirm: ConfirmService,
+    private favoriteLists: FavoriteListsService,
+    private nowPlaying: NowPlayingService,
   ) {}
 
   ngOnInit(): void {
     this.computeWindow();
+    if (!this.scope || (this.scope === "group" && !this.group)) {
+      this.scope = this.group ? "group" : storedGuideScope();
+    }
+    if (this.favoriteLists.lists.value === undefined) void this.favoriteLists.load();
+    else if (this.scopeGone(this.favoriteLists.current())) this.scope = "favorites";
     this.load();
+    this.subscriptions.push(
+      this.favoriteLists.lists.subscribe((lists) => {
+        if (!lists) return;
+        this.lists = lists;
+        if (this.scopeGone(lists)) this.setScope("favorites");
+      }),
+      // The guide data was refreshed: fetch what is on screen again.
+      this.nowPlaying.changed.subscribe(() => this.refreshStale()),
+    );
     this.loadScheduled();
     this.loadAlerts();
     this.memory.get_epg_ids().catch((e) => console.error(e));
@@ -255,6 +300,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
     if (this.searchTimer !== undefined) clearTimeout(this.searchTimer);
     this.subscriptions.forEach((s) => s.unsubscribe());
     this.queue = [];
+    this.loadDone.complete();
   }
 
   // ------------------------------------------------------------ time window
@@ -271,11 +317,11 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
   private computeWindow() {
     const now = Math.floor(Date.now() / 1000);
     const slot = TvGuideComponent.SLOT_SECONDS;
+    this.today = TvGuideComponent.dayStart(0);
     this.windowStart = TvGuideComponent.dayStart(this.dayOffset);
-    this.dayEnd = TvGuideComponent.dayStart(this.dayOffset + 1);
-    const count = Math.ceil(
-      (this.dayEnd + TvGuideComponent.SPILL_SECONDS - this.windowStart) / slot,
-    );
+    // The end of the selected day (its midnight), without the spill.
+    const dayEnd = TvGuideComponent.dayStart(this.dayOffset + 1);
+    const count = Math.ceil((dayEnd + TvGuideComponent.SPILL_SECONDS - this.windowStart) / slot);
     this.windowEnd = this.windowStart + count * slot;
     this.timelineWidth = count * TvGuideComponent.SLOT_WIDTH;
     this.slots = Array.from({ length: count }, (_, i) => {
@@ -291,13 +337,34 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
    * it: "now" brings the now line in, "start" goes to the day's beginning.
    */
   private moveWindow(scroll: "now" | "start") {
+    this.layoutWindow();
+    this.scrollTimeline(scroll);
+  }
+
+  private layoutWindow() {
     this.computeWindow();
     for (const row of this.rows) {
-      if (row.state !== "done" || row.channel.id === undefined) continue;
-      const cached = this.cache.entries.get(row.channel.id);
-      if (cached) this.applyEpg(row, cached);
+      if (row.epg) this.applyEpg(row, row.epg);
     }
-    this.scrollTimeline(scroll);
+  }
+
+  /**
+   * Left open past midnight: "today" moves on to the next day, a window on
+   * another day stays on its calendar day ("tomorrow" becomes "today").
+   */
+  private followCalendar() {
+    const today = TvGuideComponent.dayStart(0);
+    if (today === this.today) return;
+    if (this.dayOffset !== 0) {
+      // Rounded: a day with a DST switch has 23 or 25 hours.
+      this.dayOffset -= Math.round((today - this.today) / TvGuideComponent.DAY_SECONDS);
+      if (Math.abs(this.dayOffset) <= TvGuideComponent.MAX_DAY_OFFSET) {
+        this.layoutWindow();
+        return;
+      }
+      this.dayOffset = 0;
+    }
+    this.moveWindow("now");
   }
 
   private scrollTimeline(scroll: "now" | "start") {
@@ -321,6 +388,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** A day back (-1) or ahead (+1): today opens at now, other days at 00:00. */
   shiftDay(days: number) {
+    this.followCalendar();
     if (!this.canShiftDay(days)) return;
     this.dayOffset += days;
     this.moveWindow(this.dayOffset === 0 ? "now" : "start");
@@ -351,14 +419,13 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private tick() {
     const now = Date.now() / 1000;
-    // Left open past midnight, "today" is the next day now. A window moved
-    // to another day stays where the user put it.
-    if (this.dayOffset === 0 && now >= this.dayEnd) this.moveWindow("now");
+    this.followCalendar();
     this.updateNow(now);
     for (const row of this.rows) {
       for (const block of row.blocks) block.state = this.stateOf(block.epg, now);
     }
     if (this.searchResults.length > 0) this.groupResults(now);
+    this.refreshStale();
   }
 
   private stateOf(programme: Programme, now = Date.now() / 1000): ProgrammeState {
@@ -409,14 +476,44 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
 
   // ------------------------------------------------------------------- rows
 
+  /// The favorites list shown was deleted.
+  private scopeGone(lists: FavoriteList[]): boolean {
+    const id = scopeListId(this.scope);
+    return id !== undefined && !lists.some((l) => l.id === id);
+  }
+
+  /** The channel picker: remembered for the next time the guide is opened. */
+  pickScope(scope: GuideScope) {
+    storeGuideScope(scope);
+    this.setScope(scope);
+  }
+
+  private setScope(scope: GuideScope) {
+    if (scope === this.scope) return;
+    this.scope = scope;
+    this.scopeChange.emit(scope);
+    this.scopeSeq++;
+    // Not mixed with the other channels when loading these fails.
+    this.rows = [];
+    this.queue = [];
+    this.page = 0;
+    this.reachedMax = false;
+    this.activeRow = this.activeCol = 0;
+    if (this.scroller) this.scroller.nativeElement.scrollTop = 0;
+    void this.load();
+  }
+
   private filters(page: number): Filters {
+    const list = scopeListId(this.scope);
+    const favorites = this.scope === "favorites" || list !== undefined;
     return {
       query: "",
       source_ids: Array.from(this.memory.Sources.keys()),
       media_types: [MediaType.livestream],
-      view_type: ViewMode.All,
+      view_type: favorites ? ViewMode.Favorites : ViewMode.All,
+      favorite_list: list,
       page,
-      group_id: this.group?.id,
+      group_id: this.scope === "group" ? this.group?.id : undefined,
       use_keywords: false,
       sort: this.memory.Sort.value[0],
       show_locked: this.memory.ShowLocked,
@@ -449,6 +546,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
       if (seq === this.loadSeq) {
         this.loading = false;
         this.loaded = true;
+        this.loadDone.next();
       }
     }
   }
@@ -461,7 +559,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private toRow(channel: Channel): GuideRow {
     const row: GuideRow = { channel, state: "idle", blocks: [] };
-    const cached = channel.id !== undefined ? this.cache.entries.get(channel.id) : undefined;
+    const cached = this.cache.fresh(channel.id);
     if (cached) this.applyEpg(row, cached);
     return row;
   }
@@ -481,11 +579,13 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
       const index = Number((entry.target as HTMLElement).dataset["row"]);
       const row = this.rows[index];
       if (!row) continue;
-      if (entry.isIntersecting) this.request(row);
-      else if (row.state === "queued") {
+      row.visible = entry.isIntersecting;
+      if (row.visible) this.request(row);
+      else if (this.queue.includes(row)) {
         // Scrolled past before its turn came: fetch it when it is back.
         this.queue = this.queue.filter((r) => r !== row);
-        row.state = "idle";
+        if (row.refreshing) row.refreshing = false;
+        else row.state = "idle";
       }
     }
   }
@@ -497,12 +597,31 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
     this.request(row);
   }
 
-  /** Queues the EPG request of a row (no-op when loaded or already queued). */
+  /** Queues the EPG request of a row (no-op when loaded or already queued).
+   *  Programmes that got too old stay on screen until the new ones are in. */
   request(row: GuideRow) {
-    if (row.state !== "idle") return;
-    row.state = "queued";
+    if (this.isStale(row)) row.refreshing = true;
+    else if (row.state === "idle") row.state = "queued";
+    else return;
     this.queue.push(row);
     this.pump();
+  }
+
+  private isStale(row: GuideRow): boolean {
+    return (
+      row.state === "done" &&
+      !row.refreshing &&
+      row.channel.id !== undefined &&
+      !this.cache.fresh(row.channel.id)
+    );
+  }
+
+  /// Fetches the rows on screen again whose guide data expired or was dropped;
+  /// the others follow when they scroll in.
+  private refreshStale() {
+    for (const row of this.rows) {
+      if (row.visible && this.isStale(row)) this.request(row);
+    }
   }
 
   private pump() {
@@ -515,16 +634,18 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
 
   private async fetch(row: GuideRow) {
     this.inFlight++;
-    row.state = "loading";
+    if (!row.refreshing) row.state = "loading";
     try {
       const epg = await invoke<EPG[]>("get_epg", { channel: row.channel });
-      if (row.channel.id !== undefined) this.cache.entries.set(row.channel.id, epg);
+      if (row.channel.id !== undefined) this.cache.set(row.channel.id, epg);
       this.applyEpg(row, epg);
     } catch (e) {
       console.error(e);
       // Shown apart from "no EPG", with a retry: the channel may well have one.
-      row.state = "error";
+      // Programmes already shown stay; the next minute tick tries again.
+      if (!row.refreshing) row.state = "error";
     } finally {
+      row.refreshing = false;
       this.inFlight--;
       this.pump();
     }
@@ -540,6 +661,7 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
     const catchUp = this.translate.instant("GUIDE.CATCHUP_AVAILABLE");
     const recordNow = this.translate.instant("GUIDE.NOW_MENU_HINT");
     const channel = row.channel.name ?? "";
+    row.epg = epg;
     row.epgCount = epg.length;
     row.blocks = epg
       .filter((e) => e.end_timestamp > this.windowStart && e.start_timestamp < this.windowEnd)
@@ -654,12 +776,15 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
     );
   }
 
-  /** Escape empties the field; only an empty field lets it navigate back. */
+  /** Escape in the field or the results empties the field; only an empty
+   *  field lets it navigate back. */
   onSearchKeyDown(event: KeyboardEvent) {
     if (event.key !== "Escape" || !this.searchQuery) return;
     event.preventDefault();
     event.stopPropagation();
     this.clearSearch();
+    // The focus may have been on a result, which is gone now.
+    this.focusById("guide-search");
   }
 
   clearSearch() {
@@ -743,7 +868,32 @@ export class TvGuideComponent implements OnInit, AfterViewInit, OnDestroy {
   private publishPlayerList(): Channel[] {
     this.playerList = this.rows.map((r) => r.channel);
     this.memory.PlayerChannelList = this.playerList;
+    this.memory.PlayerListLoadMore = this.loadMoreForPlayer;
     return this.playerList;
+  }
+
+  /// MemoryService.PlayerListLoadMore; calls meanwhile share one load.
+  private readonly loadMoreForPlayer = (): Promise<boolean> => {
+    this.playerListMore ??= this.extendPlayerList().finally(
+      () => (this.playerListMore = undefined),
+    );
+    return this.playerListMore;
+  };
+
+  /// Loads the next page of rows for the player. False when there is none,
+  /// it failed, or the player does not play from this guide (any more).
+  private async extendPlayerList(): Promise<boolean> {
+    const list = this.playerList;
+    const scope = this.scopeSeq;
+    const following = () =>
+      !this.destroyed &&
+      scope === this.scopeSeq &&
+      this.memory.PlayerChannelList === this.playerList;
+    if (!list || !following()) return false;
+    if (this.loading) await firstValueFrom(this.loadDone, { defaultValue: undefined });
+    else if (this.rows.length > list.length) this.publishPlayerList();
+    else if (!this.reachedMax) await this.load(true);
+    return following() && this.playerList!.length > list.length;
   }
 
   /** Enter / click on a programme block. */

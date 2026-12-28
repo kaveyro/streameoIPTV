@@ -60,6 +60,16 @@ pub fn download_client_builder() -> reqwest::ClientBuilder {
     Client::builder().connect_timeout(HTTP_CONNECT_TIMEOUT)
 }
 
+/// How long a server may stay silent while it sends a list or a guide.
+/// Without it a stalled answer blocked the automatic refresh until a restart.
+const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// Client for playlists, provider lists and guides: large, so without a limit
+/// on the whole transfer, but not without any answer.
+pub fn list_client_builder() -> reqwest::ClientBuilder {
+    download_client_builder().read_timeout(HTTP_READ_TIMEOUT)
+}
+
 static ILLEGAL_CHARS_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1F]"#).unwrap());
 
@@ -598,6 +608,9 @@ pub fn create_nuke_request() -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     File::create(path)?;
+    crate::player::kill_sync();
+    crate::restream::kill_sync();
+    crate::quit::on_exit();
     std::process::exit(0);
 }
 
@@ -647,6 +660,13 @@ mod test_utils {
     }
 }
 
+/// Whether the address is an HLS playlist (its path, not a parameter).
+fn is_playlist_url(url: &str) -> bool {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let path = path.trim_end_matches('/').to_ascii_lowercase();
+    path.ends_with(".m3u8") || path.ends_with(".m3u")
+}
+
 /// ffmpeg input options for a channel: HTTP headers, TLS and reconnects. They
 /// must come before `-i`, or ffmpeg applies them to the output.
 ///
@@ -685,15 +705,23 @@ pub fn ffmpeg_input_args(
         args.push("0".to_string());
     }
     if url.starts_with("http://") || url.starts_with("https://") {
-        for flag in [
+        let mut flags = vec![
             "-reconnect",
-            "-reconnect_at_eof",
             "-reconnect_streamed",
             "-reconnect_on_network_error",
-        ] {
+        ];
+        // A playlist (HLS) ends after every read: ffmpeg would ask for it
+        // again and again without ever getting to the video.
+        if !is_playlist_url(url) {
+            flags.push("-reconnect_at_eof");
+        }
+        for flag in flags {
             args.push(flag.to_string());
             args.push("1".to_string());
         }
+        // Microseconds: a connection that stays silent counts as dropped.
+        args.push("-rw_timeout".to_string());
+        args.push("15000000".to_string());
     }
     args
 }
@@ -726,6 +754,9 @@ mod test_ffmpeg_input_args {
     fn test_reconnect_only_for_http() {
         assert!(ffmpeg_input_args(None, None, "http://h/s.ts").contains(&"-reconnect".to_string()));
         assert!(!ffmpeg_input_args(None, None, "rtmp://h/s").contains(&"-reconnect".to_string()));
+        let at_eof = "-reconnect_at_eof".to_string();
+        assert!(ffmpeg_input_args(None, None, "http://h/s.ts").contains(&at_eof));
+        assert!(!ffmpeg_input_args(None, None, "http://h/s.M3U8?t=1").contains(&at_eof));
     }
 }
 

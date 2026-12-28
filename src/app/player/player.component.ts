@@ -17,18 +17,21 @@ import { MemoryService } from "../memory.service";
 import { Channel } from "../models/channel";
 import { MediaType } from "../models/mediaType";
 import { ErrorService } from "../error.service";
+import { errorText } from "../error-text";
 import { NowPlaying, NowPlayingService, programmeProgress } from "../now-playing.service";
 import { splitCountryPrefix } from "../country-prefix";
 import { WatchProgressService } from "../watch-progress.service";
 import { PlaybackService } from "../playback.service";
+import { RECONNECTS_BEFORE_FALLBACK, RECONNECT_LIMIT_MS, Reconnect } from "./reconnect";
+import { SleepTimer } from "./sleep-timer";
 
 /// Keys the backend forwards while mpv (not the WebView) has keyboard focus,
 /// see the `player-key` event. The digits (top row and numpad) come as
 /// `digit-0` … `digit-9`, for the channel number entry. "info" shows the
 /// channel banner again, "restart" starts a movie over, "commit" (Enter)
-/// takes a typed channel number at once.
+/// takes a typed channel number at once, "sleep" steps the sleep timer.
 export type PlayerKey =
-  "next" | "prev" | "back" | "last" | "info" | "restart" | "commit" | `digit-${number}`;
+  "next" | "prev" | "back" | "last" | "info" | "restart" | "commit" | "sleep" | `digit-${number}`;
 
 /// What mpv is doing with the stream (`player-status`): opening it, waiting
 /// for data in the middle of it, or showing pictures.
@@ -128,6 +131,13 @@ function resolutionLabel(height: number): string {
   return `${height}p`;
 }
 
+/// Keys that move within the live buffer, see `player_command`.
+const LIVE_KEYS: Record<string, "live_back" | "live_forward" | "live_edge"> = {
+  ArrowLeft: "live_back",
+  ArrowRight: "live_forward",
+  End: "live_edge",
+};
+
 /// Class on <body> while the player is shown (the toasts are styled with it).
 const BODY_CLASS = "player-open";
 /// Class on <body> while the mini player is shown: the floating elements of
@@ -187,6 +197,12 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   static readonly ZAP_DEBOUNCE_MS = 300;
   /// A channel zapped to counts as watched (history) once it played this long.
   static readonly HISTORY_DELAY_MS = 5000;
+  /// A crashed player is rebuilt by itself, but not twice within this time.
+  static readonly CRASH_WINDOW_MS = 60 * 1000;
+  /// A filter loads further pages of the list until it left this many
+  /// channels, at most so many pages per change of its text.
+  static readonly FILTER_MIN_MATCHES = 20;
+  static readonly FILTER_MAX_PAGES = 15;
   active = false;
   /// Playing on in the small corner window while the rest of the app is used.
   mini = false;
@@ -204,6 +220,14 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   streamBadges: StreamBadge[] = [];
   /// The same as one line, for the tooltip.
   streamInfoText = "";
+  /// Seconds the live stream was rewound with the page's keys.
+  liveBehind = 0;
+  readonly sleep = new SleepTimer(
+    () => this.osd(this.translate.instant("PLAYER.SLEEP_SOON")),
+    () => {
+      if (this.active) this.back();
+    },
+  );
   private zapTimer?: ReturnType<typeof setTimeout>;
   /// A zap whose play waits for the keys to rest, see {@link zapTo}.
   /// `origin` is the channel on screen when the zapping began (and the one
@@ -216,6 +240,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     origin?: Channel;
     originPrevious?: Channel;
     originFailed: boolean;
+    originProven: boolean;
     badges: StreamBadge[];
     badgesText: string;
   };
@@ -227,6 +252,21 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   /// The side list of the last live channel: catch-up and recordings bring an
   /// empty one, a live channel played after them gets this one back.
   private lastLiveList?: Channel[];
+  /// What loads its further pages, see MemoryService.PlayerListLoadMore.
+  private lastLiveLoadMore?: () => Promise<boolean>;
+  /// The channel of the side list the user is at, and its place there. The
+  /// one playing may not be listed (the fallback's feed, a typed number):
+  /// next/previous and the highlight go on from here.
+  private anchor?: Channel;
+  private anchorPlace?: number;
+  /// The page of the side list being loaded, shared by all who want one.
+  private pageLoad?: Promise<boolean>;
+  /// The list was complete with this loader at this length.
+  private listEnd?: { load: () => Promise<boolean>; list: Channel[]; length: number };
+  /// "Next" waits for a page; further presses are not queued up.
+  private nextPending = false;
+  /// Counts the filter's changes: a newer one stops loading for the older.
+  private filterRun = 0;
   /// Channel numbers of the side list, see {@link numberText}.
   private numberCache?: {
     list: Channel[];
@@ -234,6 +274,15 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     numbered: boolean;
     positions: Map<number | undefined, number>;
   };
+  /// A live channel that broke off and is being reconnected.
+  private reconnect?: Reconnect;
+  /// switchSeq of the latest switch whose stream showed pictures: only such
+  /// a channel is reconnected, one that never played is not.
+  private provenSeq?: number;
+  /// A recording took the connection of this source: reconnecting a channel
+  /// of it would take it back and cut the recording off.
+  private yieldSource?: number;
+  private lastCrashAt?: number;
   /// False from a channel switch until its play went out: mpv's info about the
   /// previous stream that is still on its way must not show for the new one.
   private streamInfoReady = false;
@@ -242,8 +291,8 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   private fallbackTried = new Set<number>();
   /// No untried alternative was left: report further errors as usual.
   private fallbackExhausted = false;
-  /// switchSeq of the fallback lookup in flight: mpv's retries of the failed
-  /// stream report errors meanwhile, they must not start a second one.
+  /// switchSeq of the fallback lookup in flight: a failed stream can report
+  /// more than one error, the next must not start a second one.
   private fallbackSeq?: number;
   private initialized = false;
   /// Shared by concurrent opens so player_init runs only once.
@@ -282,11 +331,23 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   private unlistens: UnlistenFn[] = [];
   private lastErrorAt = 0;
   private epgTimer?: ReturnType<typeof setInterval>;
-  private filterCache?: { source: Channel[]; text: string; result: Channel[] };
+  private filterCache?: { source: Channel[]; length: number; text: string; result: Channel[] };
   /// Country codes of the names shown as a badge, see {@link countryCode}.
   private countryCodes = new Map<string, string | undefined>();
   @ViewChild("videoHost") videoHost?: ElementRef<HTMLDivElement>;
-  @ViewChild("playerList") playerList?: ElementRef<HTMLElement>;
+  playerList?: ElementRef<HTMLElement>;
+  @ViewChild("playerList") set playerListRef(ref: ElementRef<HTMLElement> | undefined) {
+    if (ref?.nativeElement === this.playerList?.nativeElement) return;
+    this.playerList?.nativeElement.removeEventListener("scroll", this.onListScroll);
+    this.playerList = ref;
+    if (!ref) return;
+    // Outside Angular: scrolling a long list must not check it all the time.
+    this.ngZone.runOutsideAngular(() =>
+      ref.nativeElement.addEventListener("scroll", this.onListScroll, { passive: true }),
+    );
+    // A first page shorter than the list is high never scrolls.
+    if (this.canLoadMore) setTimeout(() => this.extendList(), 0);
+  }
 
   constructor(
     public memory: MemoryService,
@@ -308,6 +369,8 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     this.subscriptions.push(
       this.memory.PlayerReset.subscribe(() => {
         this.initialized = false;
+        this.cancelReconnect();
+        if (this.active) this.currentFailed = true;
         if (this.active && this.mini) this.back();
       }),
     );
@@ -332,6 +395,15 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       if (!this.active) return;
       this.ngZone.run(() => this.handlePlayerKey(event.payload as PlayerKey));
     }).then((unlisten) => this.unlistens.push(unlisten));
+    // mpv went on to the next queued episode by itself.
+    listen<Channel>("player-episode", (event) => {
+      this.ngZone.run(() => this.onEpisode(event.payload));
+    }).then((unlisten) => this.unlistens.push(unlisten));
+    // Moved within the live buffer, with the page's keys or mpv's own.
+    listen<number>("player-live-behind", (event) => {
+      if (this.current?.media_type !== MediaType.livestream) return;
+      this.ngZone.run(() => (this.liveBehind = event.payload));
+    }).then((unlisten) => this.unlistens.push(unlisten));
     // Resolution, codecs, bitrate and frame rate for the player bar.
     listen<StreamInfo>("player-stream-info", (event) => {
       if (!this.active || !this.streamInfoReady) return;
@@ -349,21 +421,13 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     // mpv died or its IPC pipe broke and the backend tore the player down; the
     // next play has to build a new one.
     listen("player-crashed", () => {
-      this.ngZone.run(() => {
-        this.initialized = false;
-        this.currentFailed = true;
-        this.dropDeferredError();
-        this.resetStatus();
-        this.error.info(this.translate.instant("TOAST.PLAYER_CRASHED"));
-        // Nothing left to show in the corner. The full player stays open, so
-        // the next channel picked from its list rebuilds mpv.
-        if (this.active && this.mini) this.back();
-      });
+      this.ngZone.run(() => this.onPlayerCrashed());
     }).then((unlisten) => this.unlistens.push(unlisten));
     // A scheduled recording started on the source this player streams from,
     // and the source has no stream left: the provider may cut this one off.
     listen<{ title: string }>("recording-source-busy", (event) => {
       if (!this.active) return;
+      this.yieldSource = this.current?.source_id;
       this.ngZone.run(() =>
         this.osd(
           this.translate.instant("PLAYER.RECORDING_SOURCE_BUSY", {
@@ -384,14 +448,16 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     const text = this.filterText.trim().toLowerCase();
     if (!text) return source;
     const cache = this.filterCache;
-    if (cache && cache.source === source && cache.text === text) return cache.result;
+    if (cache && cache.source === source && cache.length === source.length && cache.text === text) {
+      return cache.result;
+    }
     // Digits also find the channel numbers ("1" lists 1, 10, 11 …).
     const digits = /^[0-9]+$/.test(text);
     const result = source.filter(
       (c) =>
         c.name?.toLowerCase().includes(text) || (digits && !!this.numberText(c)?.startsWith(text)),
     );
-    this.filterCache = { source, text, result };
+    this.filterCache = { source, length: source.length, text, result };
     return result;
   }
 
@@ -413,7 +479,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   async open(channel: Channel) {
     // The channel already playing in the mini player: just grow back, a new
     // player_play would restart the stream.
-    if (this.active && this.mini && sameChannel(channel, this.current) && !this.currentFailed) {
+    if (this.active && this.mini && this.isPlaying(channel)) {
       this.expand();
       return;
     }
@@ -450,6 +516,10 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     }
     this.cancelPendingZap();
     this.cancelHistory();
+    this.cancelReconnect();
+    this.yieldSource = undefined;
+    this.anchor = undefined;
+    this.anchorPlace = undefined;
     this.setCurrent(channel);
     this.currentFailed = false;
     this.nowPlaying = undefined;
@@ -602,8 +672,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     const key = playbackErrorKey(message);
     const reason = key ? this.translate.instant(key) : message;
     const text = `${this.translate.instant("TOAST.PLAYER_ERROR")}: ${reason}`;
-    // mpv keeps retrying a failed live stream (loop-playlist=inf) and reports
-    // each failure: an error already up stays as it is.
+    // One failure can be reported twice: an error already up stays as it is.
     if (text !== this.errorText) this.showError(text);
     const videoShown = this.active && (this.mini || !this.modal.hasOpenModals());
     if (videoShown) {
@@ -633,11 +702,18 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Enter while the failed stream's error is shown: plays the channel again.
+   * Enter while the failed stream's error is shown, or while it is being
+   * reconnected: plays the channel again at once.
    * False when there is nothing to retry.
    */
   retry(): boolean {
-    if (!this.active || !this.current || !this.currentFailed || !this.errorText) return false;
+    if (!this.active || !this.current || !this.currentFailed) return false;
+    // Not wait for the next reconnect.
+    if (this.reconnect) {
+      this.attemptReconnect(this.reconnect);
+      return true;
+    }
+    if (!this.errorText) return false;
     this.switch(this.current);
     return true;
   }
@@ -650,10 +726,18 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
    * new file starts. Without such a start (a rejected loadfile) it counts
    * once {@link STALE_ERROR_GRACE_MS} passed after the play went out.
    * Counting an old stream's error would make the next pick of the working
-   * channel restart it (currentFailed).
+   * channel restart it (currentFailed). mpv does not try a failed stream
+   * again by itself (loop-playlist only reopens one that ended): what
+   * happens next is decided here, see {@link onPlaybackError}.
    */
   onPlayerError(message: string) {
     if (!this.active) return;
+    // The stream still on screen while the user zaps: only going back to it
+    // has to open it again.
+    if (this.pendingZap) {
+      this.pendingZap.originFailed = true;
+      return;
+    }
     const seq = this.switchSeq;
     if (this.startedSeq === seq) {
       this.dropDeferredError();
@@ -696,6 +780,8 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   /** The play of switch `seq` went out to mpv. */
   private playSent(seq: number) {
     this.playedSeq = seq;
+    // The pictures may have come before the play command returned.
+    if (this.playingSeq === seq) this.streamPlays();
     if (this.deferredError?.seq === seq) this.armDeferredError();
   }
 
@@ -708,11 +794,14 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   onPlayerStatus(status: PlayerStatus) {
     if (!this.active) return;
     if (status === "playing") {
-      this.playingSeq = this.switchSeq;
+      // While the user zaps this is still the stream being left.
+      if (!this.pendingZap) this.playingSeq = this.switchSeq;
+      if (this.playedSeq === this.switchSeq) this.streamPlays();
       this.clearStatus();
       this.armHistory();
       return;
     }
+    this.reconnect?.interrupted();
     if (status === "connecting") {
       this.playingSeq = undefined;
       this.dropDeferredError();
@@ -720,8 +809,9 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     } else if (status !== "buffering") {
       return;
     }
-    // mpv retrying the failed stream: its error stays up until it plays.
-    if (this.errorText !== undefined) return;
+    // A failed stream's error stays up until something plays or is picked,
+    // "Reconnecting…" until the channel is back.
+    if (this.errorText !== undefined || this.isReconnecting) return;
     const key = status === "connecting" ? "PLAYER.CONNECTING" : "PLAYER.BUFFERING";
     this.cancelStatusTimer();
     // Already up: only the text changes.
@@ -737,6 +827,18 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       this.statusTimer = undefined;
       this.showStatus(key);
     }, delay);
+  }
+
+  /** The current stream shows pictures. */
+  private streamPlays() {
+    this.provenSeq = this.switchSeq;
+    this.currentFailed = false;
+    // Also when mpv got it going itself before the next reconnect.
+    this.reconnect?.playing(() => {
+      this.cancelReconnect();
+      // Its next failure is a new one: every feed may be tried again.
+      this.resetFallback();
+    });
   }
 
   private showStatus(key: string) {
@@ -780,12 +882,24 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * A `player-error`: a live channel falls back to another feed of the same
-   * channel (SD/HD/backup) when the setting allows it; the error is reported
-   * only when none is left.
+   * A `player-error`: a live channel that had been playing is reconnected
+   * (see {@link recover}). One that never played falls back to another feed
+   * of the same channel (SD/HD/backup) when the setting allows it; the error
+   * is reported only when none is left.
    */
   private async onPlaybackError(message: string) {
     const failed = this.current;
+    if (
+      this.active &&
+      failed?.media_type === MediaType.livestream &&
+      (this.yieldSource === undefined || failed.source_id !== this.yieldSource) &&
+      (this.reconnect || this.provenSeq === this.switchSeq)
+    ) {
+      this.reconnect ??= new Reconnect(failed, this.previous);
+      await this.recover(this.reconnect, failed, message);
+      return;
+    }
+    this.cancelReconnect();
     if (
       this.active &&
       failed &&
@@ -793,13 +907,167 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       failed.media_type === MediaType.livestream &&
       !this.fallbackExhausted
     ) {
-      // mpv keeps retrying the failed stream: its further errors wait for the
-      // lookup already running for this switch.
+      // Another error of the same failure: the lookup for it already runs.
       if (this.fallbackSeq === this.switchSeq) return;
       const outcome = await this.fallBackFrom(failed);
       if (outcome !== "none") return;
     }
     this.reportPlaybackError(message);
+  }
+
+  /**
+   * Gets a live channel that broke off back: the same channel first, with
+   * growing pauses; then its other feeds, when the fallback is on; when those
+   * fail too, the channel itself again until {@link RECONNECT_LIMIT_MS} is
+   * over. `failed` is what plays now: the channel, or a feed of it.
+   */
+  private async recover(reconnect: Reconnect, failed: Channel, message: string) {
+    reconnect.interrupted();
+    reconnect.played = false;
+    // Another error of the same failure: what follows is already on its way.
+    if (reconnect.waiting || this.fallbackSeq === this.switchSeq) return;
+    const original = sameChannel(failed, reconnect.channel);
+    if (original) this.showStatus("PLAYER.RECONNECTING");
+    const quickDone = !original || reconnect.attempts >= RECONNECTS_BEFORE_FALLBACK;
+    if (quickDone && this.memory.AutoFallback && !this.fallbackExhausted) {
+      if ((await this.fallBackFrom(failed)) !== "none") return;
+    }
+    if (quickDone) reconnect.giveUpAt ??= Date.now() + RECONNECT_LIMIT_MS;
+    if (reconnect.giveUpAt !== undefined && Date.now() >= reconnect.giveUpAt) {
+      this.cancelReconnect();
+      this.reportPlaybackError(message);
+      return;
+    }
+    if (original) reconnect.schedule(() => this.attemptReconnect(reconnect));
+    else await this.attemptReconnect(reconnect);
+  }
+
+  /** Opens the reconnected channel again, now. */
+  private async attemptReconnect(reconnect: Reconnect) {
+    if (!this.active || this.reconnect !== reconnect) return;
+    const { channel, previous } = reconnect;
+    reconnect.stop();
+    reconnect.attempts++;
+    reconnect.played = false;
+    this.cancelHistory();
+    this.dropDeferredError();
+    this.clearStreamInfo();
+    if (!sameChannel(channel, this.current)) {
+      // Back from a feed that failed as well.
+      this.setCurrent(channel);
+      this.previous = previous;
+      this.nowPlaying = undefined;
+      this.loadNowPlaying(channel, false);
+      this.scrollActiveIntoView(this.isFocusInList());
+    }
+    // Until it plays: picking the channel again must not be ignored.
+    this.currentFailed = true;
+    this.showStatus("PLAYER.RECONNECTING");
+    await this.sendSwitch(channel, ++this.switchSeq, this.openGeneration, false, true);
+  }
+
+  /** The channel being reconnected is the current one and not back yet. */
+  private get isReconnecting(): boolean {
+    const reconnect = this.reconnect;
+    return !!reconnect && !reconnect.played && sameChannel(reconnect.channel, this.current);
+  }
+
+  private cancelReconnect() {
+    this.reconnect?.stop();
+    this.reconnect = undefined;
+  }
+
+  /** The network is back: no need to wait for the next reconnect. */
+  @HostListener("window:online")
+  onOnline() {
+    if (this.reconnect?.waiting) this.attemptReconnect(this.reconnect);
+  }
+
+  /**
+   * mpv is gone. What played is resumed in a new one; when that dies soon
+   * after as well, the user is told and decides.
+   */
+  private onPlayerCrashed() {
+    const now = Date.now();
+    const again =
+      this.lastCrashAt !== undefined && now - this.lastCrashAt < PlayerComponent.CRASH_WINDOW_MS;
+    this.lastCrashAt = now;
+    this.initialized = false;
+    this.dropDeferredError();
+    this.resetStatus();
+    if (this.active && this.pendingZap) {
+      // Its play, due in a moment, builds the new player.
+      this.pendingZap.originFailed = true;
+      return;
+    }
+    const playing = this.active && (!this.currentFailed || !!this.reconnect);
+    if (playing && this.current && !again) this.resumeAfterCrash(this.current);
+    else this.reportCrash();
+  }
+
+  private reportCrash() {
+    this.cancelReconnect();
+    this.cancelHistory();
+    this.currentFailed = true;
+    this.error.info(this.translate.instant("TOAST.PLAYER_CRASHED"));
+    // Nothing left to show in the corner. The full player stays open, so
+    // the next channel picked from its list rebuilds mpv.
+    if (this.active && this.mini) this.back();
+  }
+
+  private async resumeAfterCrash(channel: Channel) {
+    const generation = this.openGeneration;
+    const proven = !!this.reconnect || this.provenSeq === this.switchSeq;
+    const seq = ++this.switchSeq;
+    if (proven) this.provenSeq = seq;
+    this.reconnect?.stop();
+    this.cancelHistory();
+    this.clearStreamInfo();
+    this.currentFailed = true;
+    try {
+      await this.ensureInitialized();
+      if (this.isStale(generation)) {
+        await this.undoIfClosed();
+        return;
+      }
+      if (seq !== this.switchSeq) return;
+      if (this.mini) await this.setPopout(true);
+      // A dialog hides the video and shows it again when it closes.
+      if (this.mini || !this.modal.hasOpenModals()) {
+        await invoke("player_set_visible", { visible: true });
+      }
+    } catch (e) {
+      console.error(e);
+      if (!this.isStale(generation) && seq === this.switchSeq) this.reportCrash();
+      return;
+    }
+    this.syncBounds();
+    if (this.isStale(generation) || seq !== this.switchSeq) return;
+    await this.sendSwitch(channel, seq, generation, false, true);
+  }
+
+  /**
+   * mpv plays the next queued episode: only what the app shows and keeps
+   * (title, highlight, history, watch progress) follows, nothing is played.
+   */
+  private onEpisode(episode: Channel) {
+    // The user moved on meanwhile: this is about the series left behind.
+    if (!this.active || !episode || this.pendingZap || this.playedSeq !== this.switchSeq) return;
+    if (!this.current || this.current.media_type === MediaType.livestream) return;
+    if (sameChannel(episode, this.current)) return;
+    const focusInList = this.isFocusInList();
+    // "Last channel" keeps leading to what was picked before the series.
+    const previous = this.previous;
+    this.setCurrent(episode);
+    this.previous = previous;
+    this.currentFailed = false;
+    this.cancelHistory();
+    if (episode.id !== undefined && episode.id >= 0) {
+      this.historyFor = { seq: this.switchSeq, channel: episode };
+      if (this.playingSeq === this.switchSeq) this.armHistory();
+    }
+    this.scrollActiveIntoView(focusInList);
+    this.banner(this.movieBanner(episode));
   }
 
   /**
@@ -830,7 +1098,13 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       return "none";
     }
     this.fallbackTried.add(next.id!);
-    this.osd(this.translate.instant("PLAYER.FALLBACK_SWITCHING", { name: next.name ?? "" }));
+    let name = next.name ?? "";
+    // The same channel from another source: say which.
+    if (next.source_id !== undefined && next.source_id !== failed.source_id) {
+      const source = this.memory.Sources.get(next.source_id)?.name;
+      if (source) name = `${name} (${source})`;
+    }
+    this.osd(this.translate.instant("PLAYER.FALLBACK_SWITCHING", { name }));
     this.switch(next, true);
     return "switched";
   }
@@ -864,13 +1138,28 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       await this.flushZap();
       return;
     }
-    if (!pending && sameChannel(channel, this.current) && !this.currentFailed) {
+    if (!pending && this.isPlaying(channel)) {
       this.scrollActiveIntoView(false);
       return;
     }
+    if (!fallback && this.reconnectNow(channel)) return;
     const generation = this.openGeneration;
     const seq = this.beginSwitch(channel, fallback);
     await this.sendSwitch(channel, seq, generation, !fallback, false);
+  }
+
+  /** Whether picking `channel` changes nothing: it plays (or is opening). */
+  private isPlaying(channel: Channel): boolean {
+    return sameChannel(channel, this.current) && !this.currentFailed && !this.deferredError;
+  }
+
+  /** A pick of the very channel being reconnected: right now, then. */
+  private reconnectNow(channel: Channel): boolean {
+    const reconnect = this.reconnect;
+    if (!reconnect || !this.currentFailed || !sameChannel(channel, this.current)) return false;
+    if (!sameChannel(channel, reconnect.channel)) return false;
+    this.attemptReconnect(reconnect);
+    return true;
   }
 
   /**
@@ -882,16 +1171,18 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     if (!this.active) return;
     const pending = this.pendingZap;
     if (pending && sameChannel(channel, pending.channel)) return;
-    if (!pending && sameChannel(channel, this.current) && !this.currentFailed) {
+    if (!pending && this.isPlaying(channel)) {
       this.scrollActiveIntoView(false);
       return;
     }
+    if (!pending && this.reconnectNow(channel)) return;
     const origin = pending
       ? pending
       : {
           origin: this.current,
           originPrevious: this.previous,
-          originFailed: this.currentFailed,
+          originFailed: this.currentFailed || !!this.deferredError,
+          originProven: this.provenSeq === this.switchSeq,
           badges: this.streamBadges,
           badgesText: this.streamInfoText,
         };
@@ -902,6 +1193,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       // Back on the channel still on screen before its replacement went out:
       // nothing to open, its stream (and what mpv reports of it) goes on.
       this.playedSeq = this.startedSeq = seq;
+      if (origin.originProven) this.provenSeq = seq;
       this.streamInfoReady = true;
       this.streamBadges = origin.badges;
       this.streamInfoText = origin.badgesText;
@@ -911,6 +1203,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       origin: origin.origin,
       originPrevious: origin.originPrevious,
       originFailed: origin.originFailed,
+      originProven: origin.originProven,
       badges: origin.badges,
       badgesText: origin.badgesText,
       channel,
@@ -945,7 +1238,11 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     this.cancelPendingZap();
     this.cancelHistory();
     const focusInList = this.isFocusInList();
-    if (!fallback) this.resetFallback();
+    if (!fallback) {
+      this.resetFallback();
+      this.cancelReconnect();
+      this.yieldSource = undefined;
+    }
     if (pending) {
       // Zapping steps that never played are no "last channel".
       this.current = pending.origin;
@@ -995,6 +1292,12 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       }
     } catch (e) {
       if (this.isStale(generation)) return;
+      if (seq === this.switchSeq && this.reconnect) {
+        // Just another failed attempt, not worth a message of its own.
+        console.error(e);
+        this.acceptPlaybackError(errorText(e, this.translate));
+        return;
+      }
       if (seq === this.switchSeq) this.currentFailed = true;
       this.error.handleError(e);
     }
@@ -1018,20 +1321,147 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     this.historyFor = undefined;
   }
 
-  /** Next channel of the (filtered) side list, wrapping around. */
+  /**
+   * Next channel of the (filtered) side list. At its end the next page is
+   * loaded; only a complete list wraps around.
+   */
   next() {
     const list = this.navigationList();
     if (list.length === 0) return;
-    const index = list.findIndex((c) => c.id === this.current?.id);
-    this.zapTo(list[index < 0 ? 0 : (index + 1) % list.length]);
+    const index = this.placeBefore(list);
+    if (index === list.length - 1 && this.memory.PlayerListLoadMore) {
+      void this.nextFromNextPage();
+      return;
+    }
+    this.zapTo(list[(index + 1) % list.length]);
   }
 
   /** Previous channel of the (filtered) side list, wrapping around. */
   prev() {
     const list = this.navigationList();
     if (list.length === 0) return;
-    const index = list.findIndex((c) => c.id === this.current?.id);
-    this.zapTo(list[index < 0 ? list.length - 1 : (index - 1 + list.length) % list.length]);
+    const index = this.placeIn(list) ?? this.vacatedPlace(list) ?? 0;
+    this.zapTo(list[(index - 1 + list.length) % list.length]);
+  }
+
+  /**
+   * The side list entry to highlight: the current channel, or the one the
+   * user is at while something not listed plays (see {@link anchor}).
+   */
+  get highlightId(): number | undefined {
+    const current = this.current?.id;
+    return this.listNumbers().positions.has(current) ? current : this.anchor?.id;
+  }
+
+  private placeIn(list: Channel[]): number | undefined {
+    const id = this.highlightId;
+    if (id === undefined) return undefined;
+    const index = list.findIndex((c) => c.id === id);
+    return index < 0 ? undefined : index;
+  }
+
+  /** Where the anchor was, when it left the list; its follower is there now. */
+  private vacatedPlace(list: Channel[]): number | undefined {
+    if (list !== this.channels || this.anchorPlace === undefined) return undefined;
+    return Math.min(this.anchorPlace, list.length);
+  }
+
+  /** The place whose follower is the next channel (-1: that is the first). */
+  private placeBefore(list: Channel[]): number {
+    return this.placeIn(list) ?? (this.vacatedPlace(list) ?? 0) - 1;
+  }
+
+  private async nextFromNextPage() {
+    if (this.nextPending) return;
+    this.nextPending = true;
+    const { openGeneration, switchSeq } = this;
+    try {
+      // More than one page only while a filter leaves none of the new ones.
+      for (let page = 0; page < PlayerComponent.FILTER_MAX_PAGES; page++) {
+        const grew = await this.loadMore(true);
+        if (!this.active || this.isStale(openGeneration) || switchSeq !== this.switchSeq) return;
+        const list = this.navigationList();
+        const next = list[this.placeBefore(list) + 1];
+        if (next) {
+          this.zapTo(next);
+          return;
+        }
+        if (grew) continue;
+        // It could not be loaded: stay, the next press tries again.
+        if (this.canLoadMore) return;
+        break;
+      }
+      const first = this.navigationList()[0];
+      if (first) this.zapTo(first);
+    } finally {
+      this.nextPending = false;
+    }
+  }
+
+  /** The side list has further pages (as far as known). */
+  private get canLoadMore(): boolean {
+    const load = this.memory.PlayerListLoadMore;
+    const list = this.channels;
+    if (!load || list.length === 0) return false;
+    const end = this.listEnd;
+    return end?.load !== load || end.list !== list || end.length !== list.length;
+  }
+
+  /**
+   * Loads the side list's next page; false when it did not grow. `ask`: also
+   * when it seemed complete, a failed load looks the same.
+   */
+  private loadMore(ask = false): Promise<boolean> {
+    if (this.pageLoad) return this.pageLoad;
+    const load = this.memory.PlayerListLoadMore;
+    if (!load || (!ask && !this.canLoadMore)) return Promise.resolve(false);
+    const list = this.channels;
+    const { length } = list;
+    this.pageLoad = load()
+      .then((more) => {
+        const grew = more && this.channels.length > length;
+        if (!grew) this.listEnd = { load, list: this.channels, length: this.channels.length };
+        else if (this.lastLiveList === list) this.lastLiveList = this.channels;
+        return grew;
+      })
+      .catch((e) => {
+        // Not the end: the next try may work.
+        console.error(e);
+        return false;
+      })
+      .finally(() => {
+        this.pageLoad = undefined;
+      });
+    return this.pageLoad;
+  }
+
+  private onListScroll = () => {
+    if (this.pageLoad || !this.canLoadMore || !this.isNearListEnd()) return;
+    this.ngZone.run(() => void this.extendList());
+  };
+
+  /** Less than one more height of the list is left below what is shown. */
+  private isNearListEnd(): boolean {
+    const el = this.playerList?.nativeElement;
+    return !!el && el.scrollHeight - el.scrollTop - el.clientHeight < el.clientHeight;
+  }
+
+  private async extendList() {
+    if (!this.active || !this.canLoadMore || !this.isNearListEnd()) return;
+    const grew = await this.loadMore();
+    // Until the list is filled; what a filter leaves may never fill it.
+    if (grew && !this.filterText.trim()) setTimeout(() => this.extendList(), 0);
+  }
+
+  /** The filter finds channels of pages not loaded yet, too (within limits). */
+  async onFilterChange() {
+    const run = ++this.filterRun;
+    for (let page = 0; page < PlayerComponent.FILTER_MAX_PAGES; page++) {
+      if (!this.active || !this.filterText.trim()) return;
+      if (this.visibleChannels.length >= PlayerComponent.FILTER_MIN_MATCHES) return;
+      const grew = await this.loadMore();
+      if (!grew || run !== this.filterRun) return;
+    }
   }
 
   /** Back to the previously played channel. */
@@ -1081,7 +1511,28 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
         if (this.zapDigits) this.commitZap();
         else this.retry();
         break;
+      case "sleep":
+        this.pressSleep();
+        break;
     }
+  }
+
+  /** The sleep timer's next step (`t`, the button in the bar). */
+  pressSleep() {
+    if (!this.active) return;
+    this.sleep.press();
+    const { minutes } = this.sleep;
+    this.osd(
+      minutes === undefined
+        ? this.translate.instant("PLAYER.SLEEP_OFF")
+        : this.translate.instant("PLAYER.SLEEP_SET", { minutes }),
+    );
+  }
+
+  /** Moves within the live buffer: a step back or forward, or back to live. */
+  seekLive(to: "live_back" | "live_forward" | "live_edge") {
+    if (this.current?.media_type !== MediaType.livestream) return;
+    this.command(to);
   }
 
   /** The channel banner again (the `i` key): name, now and next. */
@@ -1174,6 +1625,19 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
         event.stopImmediatePropagation();
         return;
       }
+      // Sleep timer and, on live TV, the live buffer: as inside mpv. Not
+      // repeated while held, that would run through all steps.
+      const seek = LIVE_KEYS[event.key];
+      const sleep = event.key === "t" || event.key === "T";
+      if (sleep || (seek && this.current?.media_type === MediaType.livestream)) {
+        if (!event.repeat) {
+          if (sleep) this.pressSleep();
+          else this.seekLive(seek);
+        }
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       // Volume like inside mpv (top row and numpad); held, it keeps going.
       if (event.key === "+" || event.key === "-") {
         this.command(event.key === "+" ? "volume_up" : "volume_down");
@@ -1208,8 +1672,10 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
         break;
       case "Escape":
       case "BrowserBack":
-        if (inTextInput && this.filterText) this.filterText = "";
-        else this.escape();
+        if (inTextInput && this.filterText) {
+          this.filterText = "";
+          this.onFilterChange();
+        } else this.escape();
         break;
       case "PageDown":
         if (zap) this.next();
@@ -1285,7 +1751,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       this.osd(this.translate.instant("PLAYER.ZAP_UNKNOWN", { number }));
       return;
     }
-    if (sameChannel(channel, this.current) && !this.currentFailed) {
+    if (this.isPlaying(channel)) {
       // Already on it: replace the typed number with the banner.
       this.showInfo();
       this.scrollActiveIntoView(false);
@@ -1340,6 +1806,7 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     this.streamInfoReady = false;
     this.streamBadges = [];
     this.streamInfoText = "";
+    this.liveBehind = 0;
   }
 
   private setStreamInfo(info: StreamInfo) {
@@ -1377,6 +1844,11 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     if (this.current && !sameChannel(this.current, channel)) this.previous = this.current;
     this.current = channel;
     this.keepLiveList(channel);
+    const place = this.listNumbers().positions.get(channel.id);
+    if (place !== undefined) {
+      this.anchor = channel;
+      this.anchorPlace = place - 1;
+    }
     // mpv keys switch channels in the floating window too: keep its title.
     if (this.active && this.mini) this.setPopout(true);
   }
@@ -1391,8 +1863,13 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
       return;
     }
     const list = this.memory.PlayerChannelList;
-    if (list.length > 0) this.lastLiveList = list;
-    else if (this.lastLiveList) this.memory.PlayerChannelList = this.lastLiveList;
+    if (list.length > 0) {
+      this.lastLiveList = list;
+      this.lastLiveLoadMore = this.memory.PlayerListLoadMore;
+    } else if (this.lastLiveList) {
+      this.memory.PlayerChannelList = this.lastLiveList;
+      this.memory.PlayerListLoadMore = this.lastLiveLoadMore;
+    }
   }
 
   private filterInput(): HTMLInputElement | null {
@@ -1482,8 +1959,8 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
   }
 
   /**
-   * Whether the side list has provider numbers, else the places of its
-   * channels. Cached per list: the side list asks for every item on each
+   * Whether the side list has provider numbers, and the places of its
+   * channels (from 1). Cached per list: the side list asks for every item on each
    * change detection.
    */
   private listNumbers(): { numbered: boolean; positions: Map<number | undefined, number> } {
@@ -1492,11 +1969,9 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     if (cache && cache.list === list && cache.length === list.length) return cache;
     const numbered = list.some((c) => channelNumber(c) !== undefined);
     const positions = new Map<number | undefined, number>();
-    if (!numbered) {
-      list.forEach((c, i) => {
-        if (!positions.has(c.id)) positions.set(c.id, i + 1);
-      });
-    }
+    list.forEach((c, i) => {
+      if (!positions.has(c.id)) positions.set(c.id, i + 1);
+    });
     this.numberCache = { list, length: list.length, numbered, positions };
     return this.numberCache;
   }
@@ -1578,6 +2053,8 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     }
     this.initialized = false;
     await this.ensureInitialized();
+    // The new video window starts inside the app.
+    if (this.mini) await this.setPopout(true);
     await invoke("player_set_visible", { visible: true });
     const resumed = await invoke<number | null>("player_play", { channel });
     this.syncBounds();
@@ -1608,6 +2085,9 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     this.cancelZap();
     this.cancelPendingZap();
     this.cancelHistory();
+    this.cancelReconnect();
+    this.yieldSource = undefined;
+    this.sleep.cancel();
     this.resetFallback();
     this.dropDeferredError();
     this.resetStatus();
@@ -1696,6 +2176,8 @@ export class PlayerComponent implements AfterViewInit, OnDestroy {
     this.cancelZap();
     this.cancelPendingZap();
     this.cancelHistory();
+    this.cancelReconnect();
+    this.sleep.cancel();
     this.dropDeferredError();
     this.resetStatus();
     this.stopBoundsSync();

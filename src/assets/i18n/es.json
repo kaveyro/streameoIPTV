@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Preguntar siempre dónde guardar las descargas",
       "ALWAYS_ASK_DESC": "Abre un diálogo de archivo para cada descarga y grabación. Anula la ruta de grabación.",
       "RESET_DEFAULT": "Predeterminada",
-      "RESET_DEFAULT_TOOLTIP": "Volver a guardar las grabaciones en la carpeta predeterminada"
+      "RESET_DEFAULT_TOOLTIP": "Volver a guardar las grabaciones en la carpeta predeterminada",
+      "LEAD": "Empezar a grabar antes",
+      "LEAD_DESC": "Las grabaciones programadas empiezan estos minutos antes del programa.",
+      "TRAIL": "Terminar de grabar después",
+      "TRAIL_DESC": "Las grabaciones programadas terminan estos minutos después del programa, por si se alarga."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Puerto de re-stream",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Copia de seguridad de la base de datos",
-      "BACKUP_DESC": "Guarda todas las fuentes, canales, favoritos y ajustes en un archivo.",
+      "BACKUP_DESC": "Guarda todas las fuentes, canales, favoritos, listas de favoritos, asignaciones de guía, posiciones de reanudación y ajustes en un archivo.",
       "BACKUP_BTN": "Copia de seguridad",
       "RESTORE": "Restaurar base de datos",
       "RESTORE_DESC": "Reemplaza todos los datos actuales con una copia de seguridad guardada previamente.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} está cubierto por {{count}} fuentes: las fuentes duplicadas solo hacen más lenta la actualización.",
       "REFRESHING": "Actualizando…",
       "STATUS_LOADING": "Cargando…",
-      "REMOVED_UNDO": "Fuente XMLTV eliminada. Haz clic aquí para deshacer"
+      "REMOVED_UNDO": "Fuente XMLTV eliminada. Haz clic aquí para deshacer",
+      "UNMATCHED": "Canales sin guía",
+      "UNMATCHED_DESC": "Sugiere guías con un nombre parecido; un clic asigna la guía a todas las variantes del canal.",
+      "UNMATCHED_SHOW": "Mostrar canales",
+      "UNMATCHED_NONE": "No hay canales sin guía.",
+      "UNMATCHED_ASSIGN": "Asignar la guía {{guide}} a {{name}}"
     },
     "PARENTAL": {
       "DESC": "Protege grupos con un PIN. Los grupos bloqueados y sus canales permanecen ocultos hasta que se introduce el PIN con el botón del candado de la página de inicio. Bloquea un grupo desde su menú contextual en Categorías.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: salir de pantalla completa",
     "ERROR_RETRY_HINT": "Intro: reintentar",
     "ERROR_LAST_HINT": "Retroceso: canal anterior",
-    "RECORDING_SOURCE_BUSY": "La grabación «{{title}}» ha empezado y necesita la conexión: este canal puede detenerse."
+    "RECORDING_SOURCE_BUSY": "La grabación «{{title}}» ha empezado y necesita la conexión: este canal puede detenerse.",
+    "RECONNECTING": "Reconectando…",
+    "BACK_TO_LIVE": "Volver al directo (Fin)",
+    "SLEEP_TIMER": "Temporizador de apagado (T)",
+    "SLEEP_SET": "Temporizador de apagado: {{minutes}} min",
+    "SLEEP_OFF": "Temporizador de apagado desactivado",
+    "SLEEP_SOON": "La reproducción se detiene en 1 minuto – T: 15 minutos más"
   },
   "GUIDE": {
     "CHANNEL": "Canal",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Volver a cargar la programación de {{name}}",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Grabación programada",
-    "STATE_REMINDER_SET": "Recordatorio activado"
+    "STATE_REMINDER_SET": "Recordatorio activado",
+    "CHANNELS_LABEL": "Canales mostrados en la guía",
+    "ALL_CHANNELS": "Todos los canales"
   },
   "PARENTAL": {
     "CONFIRM": "Aceptar",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "Hay {count} grabaciones o descargas en curso o a punto de empezar. Al salir se detienen; un programa que siga en emisión se seguirá grabando al volver a abrir la app.",
     "QUIT_CONFIRM": "Salir",
     "QUIT_CANCEL": "Cancelar",
-    "REMINDER_SOON_BODY": "Empieza en {minutes} min en {channel}"
+    "REMINDER_SOON_BODY": "Empieza en {minutes} min en {channel}",
+    "RECORDING_MISSED": "Grabación perdida: {title}",
+    "RECORDING_INCOMPLETE": "Grabación incompleta: {title}"
   }
 }

@@ -52,7 +52,6 @@ export class MemoryService {
   public Refresh: Subject<boolean> = new Subject();
   public RefreshSources: Subject<boolean> = new Subject();
   public AddingAdditionalSource = false;
-  public SeriesRefreshed: Map<number, boolean> = new Map();
   /// A tile left the list shown (removed from the history or a list, hidden,
   /// deleted, unfavorited in the favorites): the home page drops it in place
   /// instead of reloading the first page.
@@ -85,6 +84,14 @@ export class MemoryService {
   /// starts playback. The player only follows its updates (more pages
   /// loaded) while it plays from this list, not catch-up or a recording.
   public LibraryChannelList: Channel[] = [];
+  /// Loads the next page of the list the player shows, set by whoever
+  /// published PlayerChannelList (library grid or guide). Resolves to true
+  /// when PlayerChannelList grew, false when it is complete. Undefined for
+  /// lists that cannot grow (catch-up, a recording).
+  public PlayerListLoadMore?: () => Promise<boolean>;
+  /// The same for LibraryChannelList, handed over with it when a tile starts
+  /// playback.
+  public LibraryListLoadMore?: () => Promise<boolean>;
   /// When true, playback keeps using the classic external mpv window instead of
   /// the embedded player (user setting / non-Windows).
   public UseExternalPlayer = false;

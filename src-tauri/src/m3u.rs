@@ -1,6 +1,5 @@
 use std::sync::LazyLock;
 use std::{
-    collections::HashMap,
     fs::File,
     io::{BufRead, BufReader},
 };
@@ -8,21 +7,18 @@ use tokio::io::AsyncWriteExt;
 
 use anyhow::{Context, Result, bail};
 use regex::{Captures, Regex};
-use rusqlite::Transaction;
+use rusqlite::TransactionBehavior;
 use types::{Channel, Source};
 
-use crate::types::ChannelPreserve;
 use crate::{
-    log, media_type,
-    sql::{self, set_channel_group_id},
+    importer::{self, Import},
+    log, media_type, sql,
     types::{self, ChannelHttpHeaders},
-    utils::{download_client_builder, get_user_agent_from_source},
+    utils::{get_user_agent_from_source, list_client_builder},
 };
 
 static NAME_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"tvg-name="(?P<name>[^"]*)""#).unwrap());
-static NAME_REGEX_ALT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#",(?P<name>[^\n\r\t]*)"#).unwrap());
 static ID_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"tvg-id="(?P<id>[^"]*)""#).unwrap());
 static LOGO_REGEX: LazyLock<Regex> =
@@ -43,8 +39,8 @@ struct M3UProcessing {
     channel_line: Option<String>,
     channel_headers: Option<ChannelHttpHeaders>,
     channel_headers_set: bool,
-    last_non_empty_line: Option<String>,
-    groups: HashMap<String, i64>,
+    /// The address: the first line after `#EXTINF` that is no comment.
+    url_line: Option<String>,
     source_id: i64,
     use_tvg_id: Option<bool>,
     line_count: usize,
@@ -57,138 +53,115 @@ pub fn read_m3u8(source: Source, wipe: bool) -> Result<()> {
 
 fn read_m3u8_file(path: &str, mut source: Source, wipe: bool) -> Result<()> {
     let file = File::open(path).context("Failed to open m3u8 file")?;
-    let reader = BufReader::new(file);
-    let lines = reader.lines().enumerate();
+    let mut reader = BufReader::new(file);
+    let _import = importer::lock();
     let mut sql = sql::get_conn()?;
-    let mut channel_preserve: Vec<ChannelPreserve> = Vec::new();
-    let mut recording_preserve: Vec<(i64, String)> = Vec::new();
-    let tx = sql.transaction()?;
-    if wipe {
-        channel_preserve =
-            sql::get_preserve(&tx, source.id.context("no source id")?).unwrap_or_default();
-        recording_preserve = sql::get_recording_preserve(&tx, source.id.context("no source id")?)?;
-        sql::wipe(&tx, source.id.context("no source id")?)?;
-    } else {
+    let tx = sql.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !wipe {
         source.id = Some(sql::create_or_find_source_by_name(&tx, &source)?);
     }
-    let mut processing = M3UProcessing {
-        channel_headers: None,
-        channel_headers_set: false,
-        channel_line: None,
-        groups: HashMap::new(),
-        last_non_empty_line: None,
-        source_id: source.id.context("no source id")?,
-        use_tvg_id: source.use_tvg_id,
-        line_count: 0,
-    };
-    for (c1, l1) in lines {
-        processing.line_count = c1;
-        let l1 = match l1.with_context(|| format!("Failed to process line {c1}")) {
-            Ok(r) => r,
-            Err(e) => {
-                log::log(format!("{:?}", e));
-                continue;
-            }
-        };
-        let l1_upper = l1.to_uppercase();
-        if l1_upper.starts_with("#EXTINF") {
-            try_commit_channel(&mut processing, &tx);
-            processing.channel_line = Some(l1);
-            processing.channel_headers_set = false;
-        } else if l1_upper.starts_with("#EXTVLCOPT") {
-            if processing.channel_headers.is_none() {
-                processing.channel_headers = Some(ChannelHttpHeaders {
-                    ..Default::default()
-                });
-            }
-            if set_http_headers(
-                &l1,
-                processing.channel_headers.as_mut().context("no headers")?,
-            ) {
-                processing.channel_headers_set = true;
-            }
-        } else if !l1.trim().is_empty() {
-            processing.last_non_empty_line = Some(l1);
-        }
-    }
-    try_commit_channel(&mut processing, &tx);
+    let source_id = source.id.context("no source id")?;
+    let mut import = Import::begin(&tx, source_id)?;
+    read_playlist(
+        &mut reader,
+        source_id,
+        source.use_tvg_id,
+        |channel, headers| import.add(channel, headers).map(|_| ()),
+    )?;
     if wipe {
-        sql::restore_preserve(
-            &tx,
-            source.id.context("no source id")?,
-            channel_preserve,
-            crate::parental::has_pin()?,
-        )?;
-        sql::restore_recording_preserve(
-            &tx,
-            source.id.context("no source id")?,
-            recording_preserve,
-        )?;
+        import.finish_refresh(false, crate::parental::has_pin()?)?;
     }
     sql::analyze(&tx)?;
     tx.commit()?;
     Ok(())
 }
 
-fn try_commit_channel(processing: &mut M3UProcessing, tx: &Transaction) {
-    if let Some(channel) = processing.channel_line.take() {
-        if !processing.channel_headers_set {
-            processing.channel_headers = None;
-        }
-        commit_channel(
-            channel,
-            processing.last_non_empty_line.take(),
-            &mut processing.groups,
-            processing.channel_headers.take(),
-            processing.source_id,
-            processing.use_tvg_id,
-            tx,
-        )
-        .with_context(|| {
-            format!(
-                "Failed to process channel ending at line {}",
-                processing.line_count
-            )
-        })
-        .unwrap_or_else(|e| {
-            log::log(format!("{:?}", e));
-        });
-    }
-}
-
-fn commit_channel(
-    channel_line: String,
-    last_line: Option<String>,
-    groups: &mut HashMap<String, i64>,
-    headers: Option<ChannelHttpHeaders>,
+/// Hands every channel of a playlist to `add`, in order. Entries that cannot
+/// be read are logged and left out.
+fn read_playlist(
+    reader: &mut impl BufRead,
     source_id: i64,
     use_tvg_id: Option<bool>,
-    tx: &Transaction,
+    mut add: impl FnMut(Channel, Option<ChannelHttpHeaders>) -> Result<()>,
 ) -> Result<()> {
-    let mut channel = get_channel_from_lines(
-        channel_line,
-        last_line.context("missing last line")?,
+    let mut processing = M3UProcessing {
+        channel_headers: None,
+        channel_headers_set: false,
+        channel_line: None,
+        url_line: None,
         source_id,
         use_tvg_id,
-    )?;
-    set_channel_group_id(groups, &mut channel, tx, &source_id).unwrap_or_else(|e| {
-        log::log(format!(
-            "Failed to set group id for channel: {}, Error: {:?}",
-            channel.name, e
-        ))
-    });
-    sql::insert_channel(tx, channel)?;
-    if let Some(mut headers) = headers {
-        headers.channel_id = Some(tx.last_insert_rowid());
-        sql::insert_channel_headers(tx, headers)?;
+        line_count: 0,
+    };
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        if reader.read_until(b'\n', &mut bytes)? == 0 {
+            break;
+        }
+        processing.line_count += 1;
+        // A name in another encoding must not cost the line, or the entry
+        // before it would get this one's address.
+        let line = String::from_utf8_lossy(&bytes);
+        let line = line.trim_end_matches(['\r', '\n']);
+        let upper = line.to_uppercase();
+        if upper.starts_with("#EXTINF") {
+            commit_channel(&mut processing, &mut add);
+            processing.channel_line = Some(line.to_string());
+            processing.channel_headers_set = false;
+            processing.url_line = None;
+        } else if upper.starts_with("#EXTVLCOPT") {
+            let headers = processing.channel_headers.get_or_insert_default();
+            if set_http_headers(line, headers) {
+                processing.channel_headers_set = true;
+            }
+        } else if !line.trim().is_empty()
+            && !line.trim_start().starts_with('#')
+            && processing.url_line.is_none()
+        {
+            processing.url_line = Some(line.to_string());
+        }
     }
+    commit_channel(&mut processing, &mut add);
     Ok(())
+}
+
+/// Hands over the channel read so far, if there is one.
+fn commit_channel(
+    processing: &mut M3UProcessing,
+    add: &mut impl FnMut(Channel, Option<ChannelHttpHeaders>) -> Result<()>,
+) {
+    let Some(line) = processing.channel_line.take() else {
+        return;
+    };
+    let headers = processing
+        .channel_headers
+        .take()
+        .filter(|_| processing.channel_headers_set);
+    let result = processing
+        .url_line
+        .take()
+        .context("missing address line")
+        .and_then(|url| {
+            get_channel_from_lines(line, url, processing.source_id, processing.use_tvg_id)
+        })
+        .and_then(|channel| add(channel, headers));
+    if let Err(e) = result {
+        log::log(format!(
+            "{:?}",
+            e.context(format!(
+                "Failed to process channel ending at line {}",
+                processing.line_count
+            ))
+        ));
+    }
 }
 
 pub async fn get_m3u8_from_link(source: Source, wipe: bool) -> Result<()> {
     let user_agent = get_user_agent_from_source(&source)?;
-    // Playlists can be very large, so only a connect timeout is applied here.
-    let client = download_client_builder().user_agent(user_agent).build()?;
+    // Playlists can be very large: no limit on the whole transfer, only on
+    // how long the server may send nothing.
+    let client = list_client_builder().user_agent(user_agent).build()?;
     let url = source.url.clone().context("Invalid source")?;
     let mut response = client.get(&url).send().await?;
     if !response.status().is_success() {
@@ -225,7 +198,7 @@ pub async fn get_m3u8_from_link(source: Source, wipe: bool) -> Result<()> {
 /// "test connection" button.
 pub async fn check_link(source: Source) -> Result<()> {
     let user_agent = get_user_agent_from_source(&source)?;
-    let client = download_client_builder().user_agent(user_agent).build()?;
+    let client = list_client_builder().user_agent(user_agent).build()?;
     let url = source.url.clone().context("Invalid source")?;
     let mut response = client.get(&url).send().await?.error_for_status()?;
     let mut head: Vec<u8> = Vec::new();
@@ -283,6 +256,22 @@ fn set_http_headers(line: &str, headers: &mut ChannelHttpHeaders) -> bool {
     false
 }
 
+/// The name after the comma that ends the attributes: not one inside a
+/// quoted value such as `group-title="Movies, Action"`.
+fn name_after_comma(line: &str) -> Option<String> {
+    let mut quoted = false;
+    let comma = line.find(|c| {
+        if c == '"' {
+            quoted = !quoted;
+        }
+        c == ',' && !quoted
+    });
+    // An unbalanced quote: better a wrong start than no channel.
+    let name = &line[comma.or_else(|| line.find(','))? + 1..];
+    let name = name.split('\t').next().unwrap_or_default();
+    (!name.trim().is_empty()).then(|| name.to_string())
+}
+
 fn get_channel_from_lines(
     first: String,
     mut second: String,
@@ -302,11 +291,7 @@ fn get_channel_from_lines(
                     .captures(&first)
                     .and_then(extract_non_empty_capture)
             };
-            let name_alt = || {
-                NAME_REGEX_ALT
-                    .captures(&first)
-                    .and_then(extract_non_empty_capture)
-            };
+            let name_alt = || name_after_comma(&first);
             if let Some(true) = use_tvg_id {
                 id().or(name_alt())
             } else {

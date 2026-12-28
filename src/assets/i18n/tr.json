@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "İndirmelerin kaydedileceği yeri her zaman sor",
       "ALWAYS_ASK_DESC": "Her indirme ve kayıt için bir dosya iletişim kutusu aç. Kayıt yolunu geçersiz kılar.",
       "RESET_DEFAULT": "Varsayılan",
-      "RESET_DEFAULT_TOOLTIP": "Kayıtları yeniden varsayılan klasöre kaydet"
+      "RESET_DEFAULT_TOOLTIP": "Kayıtları yeniden varsayılan klasöre kaydet",
+      "LEAD": "Kaydı erken başlat",
+      "LEAD_DESC": "Zamanlanmış kayıtlar programdan bu kadar dakika önce başlar.",
+      "TRAIL": "Kaydı geç bitir",
+      "TRAIL_DESC": "Zamanlanmış kayıtlar, program uzarsa diye bitişten bu kadar dakika sonra sona erer."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Yeniden yayın portu",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Veritabanını yedekle",
-      "BACKUP_DESC": "Tüm kaynakları, kanalları, favorileri ve ayarları bir dosyaya kaydet.",
+      "BACKUP_DESC": "Tüm kaynakları, kanalları, favorileri, favori listelerini, rehber atamalarını, kaldığınız yerleri ve ayarları bir dosyaya kaydet.",
       "BACKUP_BTN": "Yedekle",
       "RESTORE": "Veritabanını geri yükle",
       "RESTORE_DESC": "Tüm mevcut verileri daha önce kaydedilmiş bir yedekle değiştir.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} {{count}} kaynak tarafından kapsanıyor – yinelenen kaynaklar yalnızca yenilemeyi yavaşlatır.",
       "REFRESHING": "Yenileniyor…",
       "STATUS_LOADING": "Yükleniyor…",
-      "REMOVED_UNDO": "XMLTV kaynağı kaldırıldı. Geri almak için buraya tıklayın"
+      "REMOVED_UNDO": "XMLTV kaynağı kaldırıldı. Geri almak için buraya tıklayın",
+      "UNMATCHED": "Rehberi olmayan kanallar",
+      "UNMATCHED_DESC": "Benzer adlı rehberler önerir; tek tıklama rehberi kanalın tüm sürümlerine atar.",
+      "UNMATCHED_SHOW": "Kanalları göster",
+      "UNMATCHED_NONE": "Rehberi olmayan kanal yok.",
+      "UNMATCHED_ASSIGN": "{{name}} kanalına {{guide}} rehberini ata"
     },
     "PARENTAL": {
       "DESC": "Grupları bir PIN ile koruyun. Kilitli gruplar ve kanalları, ana sayfadaki kilit düğmesiyle PIN girilene kadar gizli kalır. Bir grubu Kategoriler'deki bağlam menüsünden kilitleyin.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: tam ekrandan çık",
     "ERROR_RETRY_HINT": "Enter: tekrar dene",
     "ERROR_LAST_HINT": "Geri tuşu: önceki kanal",
-    "RECORDING_SOURCE_BUSY": "“{{title}}” kaydı başladı ve bağlantıya ihtiyaç duyuyor – bu kanal durabilir."
+    "RECORDING_SOURCE_BUSY": "“{{title}}” kaydı başladı ve bağlantıya ihtiyaç duyuyor – bu kanal durabilir.",
+    "RECONNECTING": "Yeniden bağlanıyor…",
+    "BACK_TO_LIVE": "Canlıya dön (End)",
+    "SLEEP_TIMER": "Uyku zamanlayıcısı (T)",
+    "SLEEP_SET": "Uyku zamanlayıcısı: {{minutes}} dk",
+    "SLEEP_OFF": "Uyku zamanlayıcısı kapalı",
+    "SLEEP_SOON": "Oynatma 1 dakika içinde duracak – T: 15 dakika daha"
   },
   "GUIDE": {
     "CHANNEL": "Kanal",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "{{name}} program verilerini yeniden yükle",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Kayıt zamanlandı",
-    "STATE_REMINDER_SET": "Hatırlatıcı ayarlandı"
+    "STATE_REMINDER_SET": "Hatırlatıcı ayarlandı",
+    "CHANNELS_LABEL": "Rehberde gösterilen kanallar",
+    "ALL_CHANNELS": "Tüm kanallar"
   },
   "PARENTAL": {
     "CONFIRM": "Tamam",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} kayıt veya indirme sürüyor ya da yakında başlayacak. Çıkış yapılırsa durdurulurlar; hâlâ süren bir program bir sonraki açılışta kaydedilmeye devam eder.",
     "QUIT_CONFIRM": "Çıkış",
     "QUIT_CANCEL": "İptal",
-    "REMINDER_SOON_BODY": "{minutes} dk sonra {channel} kanalında başlıyor"
+    "REMINDER_SOON_BODY": "{minutes} dk sonra {channel} kanalında başlıyor",
+    "RECORDING_MISSED": "Kayıt kaçırıldı: {title}",
+    "RECORDING_INCOMPLETE": "Kayıt eksik: {title}"
   }
 }

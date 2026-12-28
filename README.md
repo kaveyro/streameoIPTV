@@ -1,6 +1,6 @@
 # Streameo IPTV
 
-![Angular](https://img.shields.io/badge/Angular-17.3-DD0031?logo=angular&logoColor=white)
+![Angular](https://img.shields.io/badge/Angular-21-DD0031?logo=angular&logoColor=white)
 ![Tauri](https://img.shields.io/badge/Tauri-2.11-24C8D8?logo=tauri&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.4-3178C6?logo=typescript&logoColor=white)
 ![License](https://img.shields.io/badge/License-GPL--2.0-blue)
@@ -41,9 +41,8 @@ restreaming on top.
 
 Download the installer for your platform from the
 [Releases](https://github.com/kaveyro/streameoIPTV/releases) page. Windows builds are
-published as `-setup.exe` (NSIS) and `.msi`.
-
-On Linux and macOS, build from source — see below.
+published as `-setup.exe` (NSIS) and `.msi`, macOS builds as `.dmg`, Linux builds as
+`.AppImage`, `.deb` and `.rpm`.
 
 ### Runtime requirements
 

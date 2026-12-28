@@ -1,8 +1,18 @@
 <div class="guide-head">
-  <h2 class="view-title">
-    {{ "HOME.NAV.GUIDE" | translate }}
-    <span *ngIf="group" class="guide-group">· {{ group.name }}</span>
-  </h2>
+  <h2 class="view-title">{{ "HOME.NAV.GUIDE" | translate }}</h2>
+  <!-- The programme search covers all channels. -->
+  <select
+    class="form-select form-select-sm guide-scope"
+    [hidden]="searchActive()"
+    [ngModel]="scope"
+    (ngModelChange)="pickScope($event)"
+    [attr.aria-label]="'GUIDE.CHANNELS_LABEL' | translate"
+  >
+    <option value="all">{{ "GUIDE.ALL_CHANNELS" | translate }}</option>
+    <option value="favorites">{{ "HOME.NAV.FAVORITES" | translate }}</option>
+    <option *ngFor="let list of lists" [value]="listScope(list.id)">{{ list.name }}</option>
+    <option *ngIf="group" value="group">{{ group.name }}</option>
+  </select>
   <div
     class="guide-time-nav"
     role="group"
@@ -45,6 +55,7 @@
   </div>
   <input
     type="search"
+    id="guide-search"
     class="form-control form-control-sm guide-search"
     autocomplete="off"
     spellcheck="false"
@@ -70,14 +81,17 @@
 </span>
 
 <div *ngIf="!searchActive() && loaded && !loading && rows.length === 0" class="empty-state">
-  <p class="mb-1">{{ "EMPTY.NO_GUIDE" | translate }}</p>
-  <small>{{ "EMPTY.NO_GUIDE_HINT" | translate }}</small>
+  <p class="mb-1">
+    {{ (scope === "all" ? "EMPTY.NO_GUIDE" : "EMPTY.NO_CHANNELS_FOUND") | translate }}
+  </p>
+  <small *ngIf="scope === 'all'">{{ "EMPTY.NO_GUIDE_HINT" | translate }}</small>
 </div>
 
 <div
   *ngIf="searchActive()"
   class="guide-results"
   role="region"
+  (keydown)="onSearchKeyDown($event)"
   [attr.aria-label]="'GUIDE.SEARCH_RESULTS' | translate"
   [attr.aria-busy]="searching"
 >

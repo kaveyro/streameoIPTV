@@ -2,6 +2,14 @@
    for disabled reminders (a separate sheet to keep each under the
    component style budget). */
 
+/* Which channels are listed, next to the title. */
+.guide-scope {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 14rem;
+  text-overflow: ellipsis;
+}
+
 /* A day back / ahead and "Now", between the title and the search. */
 .guide-time-nav {
   display: flex;

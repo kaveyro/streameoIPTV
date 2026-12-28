@@ -6,6 +6,15 @@ import { ScheduledRecording } from "../models/scheduledRecording";
 import { invoke } from "@tauri-apps/api/core";
 import { MemoryService } from "../memory.service";
 
+/// Local midnight at the start and the end of the date's day, in seconds.
+function dayBounds(date: Date): [number, number] {
+  const day = new Date(date);
+  day.setHours(0, 0, 0, 0);
+  const start = day.getTime() / 1000;
+  day.setDate(day.getDate() + 1);
+  return [start, day.getTime() / 1000];
+}
+
 @Component({
   selector: "app-epg-modal",
   standalone: false,
@@ -21,7 +30,7 @@ export class EpgModalComponent implements OnInit {
   currentDate = new Date();
   // start_timestamp -> scheduled recording id, for this modal's channel
   scheduledRecordings: Map<number, number> = new Map();
-  /// Earliest and latest programme start, cached per programme list.
+  /// Earliest programme start and latest end, cached per programme list.
   private range?: { epg: EPG[]; first: number; last: number };
   constructor(
     public activeModal: NgbActiveModal,
@@ -109,8 +118,8 @@ export class EpgModalComponent implements OnInit {
   }
 
   /**
-   * Only to a day on which a loaded programme starts (the days are listed by
-   * start): the provider's EPG covers a few days, the others would be empty.
+   * Only to a day the loaded programmes reach: the provider's EPG covers a
+   * few days, the others would be empty.
    * Today is always reachable.
    */
   canShiftDay(days: number): boolean {
@@ -118,22 +127,20 @@ export class EpgModalComponent implements OnInit {
     target.setHours(0, 0, 0, 0);
     target.setDate(target.getDate() + days);
     if (this.isSameDay(target, new Date())) return true;
-    const range = this.startRange();
+    const range = this.epgRange();
     if (!range) return false;
-    const start = target.getTime() / 1000;
-    target.setDate(target.getDate() + 1);
-    const end = target.getTime() / 1000;
-    return range.first < end && range.last >= start;
+    const [start, end] = dayBounds(target);
+    return range.first < end && range.last > start;
   }
 
-  private startRange(): { first: number; last: number } | undefined {
+  private epgRange(): { first: number; last: number } | undefined {
     if (this.epg.length === 0) return undefined;
     if (this.range?.epg !== this.epg) {
       let first = Number.POSITIVE_INFINITY;
       let last = Number.NEGATIVE_INFINITY;
       for (const e of this.epg) {
         first = Math.min(first, e.start_timestamp);
-        last = Math.max(last, e.start_timestamp);
+        last = Math.max(last, e.end_timestamp);
       }
       this.range = { epg: this.epg, first, last };
     }
@@ -152,9 +159,12 @@ export class EpgModalComponent implements OnInit {
     else this.host.nativeElement.scrollIntoView({ block: "start" });
   }
 
+  /// The programmes of the shown day, also those running into it from the
+  /// day before: just after midnight that is the one on now.
   filterEPGs() {
-    this.filteredEPGs = this.epg.filter((x) =>
-      this.isSameDay(new Date(x.start_timestamp * 1000), this.currentDate),
+    const [start, end] = dayBounds(this.currentDate);
+    this.filteredEPGs = this.epg.filter(
+      (x) => x.start_timestamp < end && (x.end_timestamp > start || x.start_timestamp >= start),
     );
   }
 

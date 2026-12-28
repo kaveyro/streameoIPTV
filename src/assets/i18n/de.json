@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Immer nach dem Speicherort fragen",
       "ALWAYS_ASK_DESC": "Bei jedem Download und jeder Aufnahme einen Speichern-Dialog öffnen, statt den Aufnahmepfad zu nutzen.",
       "RESET_DEFAULT": "Standard",
-      "RESET_DEFAULT_TOOLTIP": "Aufnahmen wieder im Standardordner speichern"
+      "RESET_DEFAULT_TOOLTIP": "Aufnahmen wieder im Standardordner speichern",
+      "LEAD": "Aufnahme früher beginnen",
+      "LEAD_DESC": "Geplante Aufnahmen beginnen so viele Minuten vor der Sendung.",
+      "TRAIL": "Aufnahme später beenden",
+      "TRAIL_DESC": "Geplante Aufnahmen enden so viele Minuten nach der Sendung, falls sie überzieht."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Re-Stream-Port",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Datenbank sichern",
-      "BACKUP_DESC": "Alle Quellen, Sender, Favoriten und Einstellungen in einer Datei speichern.",
+      "BACKUP_DESC": "Alle Quellen, Sender, Favoriten, Favoritenlisten, EPG-Zuordnungen, Wiedergabepositionen und Einstellungen in einer Datei speichern.",
       "BACKUP_BTN": "Sichern",
       "RESTORE": "Datenbank wiederherstellen",
       "RESTORE_DESC": "Alle aktuellen Daten durch eine zuvor gespeicherte Sicherung ersetzen.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} wird von {{count}} Quellen abgedeckt – doppelte Quellen machen die Aktualisierung nur langsamer.",
       "REFRESHING": "Wird aktualisiert…",
       "STATUS_LOADING": "Wird geladen…",
-      "REMOVED_UNDO": "XMLTV-Quelle entfernt. Klicke hier zum Rückgängigmachen"
+      "REMOVED_UNDO": "XMLTV-Quelle entfernt. Klicke hier zum Rückgängigmachen",
+      "UNMATCHED": "Sender ohne Programmdaten",
+      "UNMATCHED_DESC": "Schlägt EPG-Kanäle mit ähnlichem Namen vor; ein Klick ordnet den EPG-Kanal allen Varianten des Senders zu.",
+      "UNMATCHED_SHOW": "Sender anzeigen",
+      "UNMATCHED_NONE": "Es gibt keine Sender ohne Programmdaten.",
+      "UNMATCHED_ASSIGN": "{{name}} den EPG-Kanal {{guide}} zuordnen"
     },
     "PARENTAL": {
       "DESC": "Schütze Gruppen mit einer PIN. Gesperrte Gruppen und ihre Inhalte bleiben verborgen, bis die PIN über das Schloss-Symbol auf der Startseite eingegeben wird. Eine Gruppe sperrst du über ihr Kontextmenü in den Kategorien.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: Vollbild beenden",
     "ERROR_RETRY_HINT": "Enter: erneut versuchen",
     "ERROR_LAST_HINT": "Rücktaste: vorheriger Sender",
-    "RECORDING_SOURCE_BUSY": "Die Aufnahme „{{title}}“ hat begonnen und braucht die Verbindung – dieser Sender kann abbrechen."
+    "RECORDING_SOURCE_BUSY": "Die Aufnahme „{{title}}“ hat begonnen und braucht die Verbindung – dieser Sender kann abbrechen.",
+    "RECONNECTING": "Verbinde neu…",
+    "BACK_TO_LIVE": "Zurück zu Live (Ende)",
+    "SLEEP_TIMER": "Sleep-Timer (T)",
+    "SLEEP_SET": "Sleep-Timer: {{minutes}} Min.",
+    "SLEEP_OFF": "Sleep-Timer aus",
+    "SLEEP_SOON": "Wiedergabe endet in 1 Minute – T: 15 Minuten länger"
   },
   "GUIDE": {
     "CHANNEL": "Sender",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Programmdaten von {{name}} erneut laden",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Aufnahme geplant",
-    "STATE_REMINDER_SET": "Erinnerung gesetzt"
+    "STATE_REMINDER_SET": "Erinnerung gesetzt",
+    "CHANNELS_LABEL": "Im TV-Programm angezeigte Sender",
+    "ALL_CHANNELS": "Alle Sender"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} Aufnahmen oder Downloads laufen oder stehen bald an. Beim Beenden werden sie gestoppt; eine Sendung, die noch läuft, wird beim nächsten Start weiter aufgenommen.",
     "QUIT_CONFIRM": "Beenden",
     "QUIT_CANCEL": "Abbrechen",
-    "REMINDER_SOON_BODY": "Beginnt in {minutes} Min. auf {channel}"
+    "REMINDER_SOON_BODY": "Beginnt in {minutes} Min. auf {channel}",
+    "RECORDING_MISSED": "Aufnahme verpasst: {title}",
+    "RECORDING_INCOMPLETE": "Aufnahme unvollständig: {title}"
   }
 }

@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Altijd vragen waar downloads worden opgeslagen",
       "ALWAYS_ASK_DESC": "Opent een bestandsvenster voor elke download en opname. Heeft voorrang op het opnamepad.",
       "RESET_DEFAULT": "Standaard",
-      "RESET_DEFAULT_TOOLTIP": "Opnames weer in de standaardmap opslaan"
+      "RESET_DEFAULT_TOOLTIP": "Opnames weer in de standaardmap opslaan",
+      "LEAD": "Opname eerder starten",
+      "LEAD_DESC": "Geplande opnamen beginnen zoveel minuten vóór het programma.",
+      "TRAIL": "Opname later stoppen",
+      "TRAIL_DESC": "Geplande opnamen stoppen zoveel minuten na het programma, voor het geval het uitloopt."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Re-streampoort",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Database back-uppen",
-      "BACKUP_DESC": "Slaat alle bronnen, kanalen, favorieten en instellingen op in een bestand.",
+      "BACKUP_DESC": "Slaat alle bronnen, kanalen, favorieten, favorietenlijsten, gidstoewijzingen, hervatposities en instellingen op in een bestand.",
       "BACKUP_BTN": "Back-up",
       "RESTORE": "Database herstellen",
       "RESTORE_DESC": "Vervangt alle huidige gegevens door een eerder opgeslagen back-up.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} wordt door {{count}} bronnen gedekt – dubbele bronnen maken het vernieuwen alleen trager.",
       "REFRESHING": "Vernieuwen…",
       "STATUS_LOADING": "Laden…",
-      "REMOVED_UNDO": "XMLTV-bron verwijderd. Klik hier om ongedaan te maken"
+      "REMOVED_UNDO": "XMLTV-bron verwijderd. Klik hier om ongedaan te maken",
+      "UNMATCHED": "Kanalen zonder gids",
+      "UNMATCHED_DESC": "Stelt gidsen met een vergelijkbare naam voor; één klik wijst de gids toe aan alle varianten van het kanaal.",
+      "UNMATCHED_SHOW": "Kanalen tonen",
+      "UNMATCHED_NONE": "Er zijn geen kanalen zonder gids.",
+      "UNMATCHED_ASSIGN": "Gids {{guide}} toewijzen aan {{name}}"
     },
     "PARENTAL": {
       "DESC": "Beveilig groepen met een pincode. Vergrendelde groepen en hun kanalen blijven verborgen tot de pincode is ingevoerd via de slotknop op de startpagina. Vergrendel een groep via het contextmenu in Categorieën.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: volledig scherm verlaten",
     "ERROR_RETRY_HINT": "Enter: opnieuw proberen",
     "ERROR_LAST_HINT": "Backspace: vorig kanaal",
-    "RECORDING_SOURCE_BUSY": "Opname ‘{{title}}’ is gestart en heeft de verbinding nodig – deze zender kan stoppen."
+    "RECORDING_SOURCE_BUSY": "Opname ‘{{title}}’ is gestart en heeft de verbinding nodig – deze zender kan stoppen.",
+    "RECONNECTING": "Opnieuw verbinden…",
+    "BACK_TO_LIVE": "Terug naar live (End)",
+    "SLEEP_TIMER": "Slaaptimer (T)",
+    "SLEEP_SET": "Slaaptimer: {{minutes}} min",
+    "SLEEP_OFF": "Slaaptimer uit",
+    "SLEEP_SOON": "Afspelen stopt over 1 minuut – T: 15 minuten langer"
   },
   "GUIDE": {
     "CHANNEL": "Kanaal",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Programmagegevens van {{name}} opnieuw laden",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Opname gepland",
-    "STATE_REMINDER_SET": "Herinnering ingesteld"
+    "STATE_REMINDER_SET": "Herinnering ingesteld",
+    "CHANNELS_LABEL": "Kanalen in de tv-gids",
+    "ALL_CHANNELS": "Alle kanalen"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} opnamen of downloads lopen of beginnen binnenkort. Afsluiten stopt ze; een programma dat nog loopt, wordt bij de volgende start verder opgenomen.",
     "QUIT_CONFIRM": "Afsluiten",
     "QUIT_CANCEL": "Annuleren",
-    "REMINDER_SOON_BODY": "Begint over {minutes} min op {channel}"
+    "REMINDER_SOON_BODY": "Begint over {minutes} min op {channel}",
+    "RECORDING_MISSED": "Opname gemist: {title}",
+    "RECORDING_INCOMPLETE": "Opname onvolledig: {title}"
   }
 }

@@ -49,7 +49,7 @@ futures = "0.3.32"
 tauri-plugin-updater = "2.10.1"
 tauri-plugin-process = "2.3.1"
 shell-words = "1.1.0"
-quick-xml = "0.36"
+quick-xml = "0.41"
 flate2 = "1"
 getrandom = "0.2"
 sha2 = "0.10"
@@ -69,6 +69,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_HiDpi",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    "Win32_System_JobObjects",
+    "Win32_System_Power",
+    "Win32_Security",
 ] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }

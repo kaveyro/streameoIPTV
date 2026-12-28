@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Zawsze pytaj, gdzie zapisać pobrane pliki",
       "ALWAYS_ASK_DESC": "Otwieraj okno dialogowe dla każdego pobierania i nagrania. Zastępuje ścieżkę nagrań.",
       "RESET_DEFAULT": "Domyślny",
-      "RESET_DEFAULT_TOOLTIP": "Zapisuj nagrania ponownie w folderze domyślnym"
+      "RESET_DEFAULT_TOOLTIP": "Zapisuj nagrania ponownie w folderze domyślnym",
+      "LEAD": "Rozpoczynaj nagrywanie wcześniej",
+      "LEAD_DESC": "Zaplanowane nagrania zaczynają się tyle minut przed programem.",
+      "TRAIL": "Kończ nagrywanie później",
+      "TRAIL_DESC": "Zaplanowane nagrania kończą się tyle minut po programie, na wypadek opóźnienia."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Port re-streamu",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Utwórz kopię zapasową bazy danych",
-      "BACKUP_DESC": "Zapisz wszystkie źródła, kanały, ulubione i ustawienia do pliku.",
+      "BACKUP_DESC": "Zapisz wszystkie źródła, kanały, ulubione, listy ulubionych, przypisania przewodnika, pozycje wznawiania i ustawienia do pliku.",
       "BACKUP_BTN": "Kopia zapasowa",
       "RESTORE": "Przywróć bazę danych",
       "RESTORE_DESC": "Zastąp wszystkie bieżące dane wcześniej zapisaną kopią zapasową.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}}: liczba źródeł {{count}} – zdublowane źródła tylko spowalniają odświeżanie.",
       "REFRESHING": "Odświeżanie…",
       "STATUS_LOADING": "Ładowanie…",
-      "REMOVED_UNDO": "Usunięto źródło XMLTV. Kliknij tutaj, aby cofnąć"
+      "REMOVED_UNDO": "Usunięto źródło XMLTV. Kliknij tutaj, aby cofnąć",
+      "UNMATCHED": "Kanały bez przewodnika",
+      "UNMATCHED_DESC": "Proponuje przewodniki o podobnej nazwie; jedno kliknięcie przypisuje przewodnik wszystkim wariantom kanału.",
+      "UNMATCHED_SHOW": "Pokaż kanały",
+      "UNMATCHED_NONE": "Nie ma kanałów bez przewodnika.",
+      "UNMATCHED_ASSIGN": "Przypisz przewodnik {{guide}} do {{name}}"
     },
     "PARENTAL": {
       "DESC": "Chroń grupy kodem PIN. Zablokowane grupy i ich kanały pozostają ukryte, dopóki PIN nie zostanie wprowadzony przyciskiem kłódki na stronie głównej. Grupę zablokujesz z jej menu kontekstowego w Kategoriach.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: zamknij pełny ekran",
     "ERROR_RETRY_HINT": "Enter: spróbuj ponownie",
     "ERROR_LAST_HINT": "Backspace: poprzedni kanał",
-    "RECORDING_SOURCE_BUSY": "Nagrywanie „{{title}}” się rozpoczęło i potrzebuje połączenia – ten kanał może się zatrzymać."
+    "RECORDING_SOURCE_BUSY": "Nagrywanie „{{title}}” się rozpoczęło i potrzebuje połączenia – ten kanał może się zatrzymać.",
+    "RECONNECTING": "Ponowne łączenie…",
+    "BACK_TO_LIVE": "Powrót na żywo (End)",
+    "SLEEP_TIMER": "Wyłącznik czasowy (T)",
+    "SLEEP_SET": "Wyłącznik czasowy: {{minutes}} min",
+    "SLEEP_OFF": "Wyłącznik czasowy wyłączony",
+    "SLEEP_SOON": "Odtwarzanie zatrzyma się za 1 minutę – T: 15 minut dłużej"
   },
   "GUIDE": {
     "CHANNEL": "Kanał",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Wczytaj ponownie program {{name}}",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Nagranie zaplanowane",
-    "STATE_REMINDER_SET": "Przypomnienie ustawione"
+    "STATE_REMINDER_SET": "Przypomnienie ustawione",
+    "CHANNELS_LABEL": "Kanały widoczne w programie TV",
+    "ALL_CHANNELS": "Wszystkie kanały"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} nagrań lub pobrań trwa albo wkrótce się rozpocznie. Zamknięcie je zatrzyma; program, który wciąż trwa, zostanie nagrany dalej przy następnym uruchomieniu.",
     "QUIT_CONFIRM": "Zakończ",
     "QUIT_CANCEL": "Anuluj",
-    "REMINDER_SOON_BODY": "Zaczyna się za {minutes} min na {channel}"
+    "REMINDER_SOON_BODY": "Zaczyna się za {minutes} min na {channel}",
+    "RECORDING_MISSED": "Pominięto nagranie: {title}",
+    "RECORDING_INCOMPLETE": "Nagranie niekompletne: {title}"
   }
 }

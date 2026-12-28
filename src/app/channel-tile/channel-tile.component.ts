@@ -57,8 +57,8 @@ import { CommonModule } from "@angular/common";
 import { CountryNamePipe } from "../pipes/country-name.pipe";
 import { WatchProgressService, isResumable, watchPercent } from "../watch-progress.service";
 
-/// Tiles this far outside the viewport already load their now/next line, so
-/// it is there when they scroll in.
+/// Tiles this far outside the viewport already load their logo and now/next
+/// line, so they are there when they scroll in.
 const VISIBILITY_MARGIN = "200px";
 
 /// Ctrl/Cmd/Shift with a click or Space/Enter selects instead of playing.
@@ -162,9 +162,10 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
   /// "Move forward" (-1) / "move back" (+1) from the context menu; the home
   /// page moves the tile and saves the order.
   @Output() move = new EventEmitter<-1 | 1>();
-  /// Ctrl/Cmd/Shift + click (or Shift + Space/Enter): add the tile to the home
-  /// page's selection or take it out.
-  @Output() toggleSelect = new EventEmitter<void>();
+  /// Ctrl/Cmd + click (or Shift + Space/Enter): add the tile to the home page's
+  /// selection or take it out. True for Shift + click: select everything from
+  /// the last selected tile to this one.
+  @Output() toggleSelect = new EventEmitter<boolean>();
   @ViewChild(MatMenuTrigger, { static: true }) matMenuTrigger!: MatMenuTrigger;
   @ViewChild("title") titleElement?: ElementRef<HTMLElement>;
   /// The name is cut off (ellipsis or line clamp): only then the tooltip
@@ -179,6 +180,8 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
   viewModeEnum = ViewMode;
   subscriptions: Subscription[] = [];
   logoSrc?: string;
+  /// The channel image `logoSrc` was asked for.
+  private logoFor?: string;
   nowPlaying?: NowPlaying;
   nowPlayingProgress = 0;
   /// "20:15–21:15" of the current programme and the start of the next one,
@@ -188,8 +191,10 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
   /// "Playing now: <title> (20:15–21:15)" for the tile's accessible name.
   private nowPlayingSummary = "";
   private nowPlayingRequested = false;
+  /// Bumped when the line is loaded again; older answers are dropped.
+  private nowPlayingSeq = 0;
   /// Within VISIBILITY_MARGIN of the viewport: only such tiles load their
-  /// now/next line and follow the minute ticks.
+  /// logo and now/next line and follow the minute ticks.
   private visible = false;
   private visibilityObserver?: IntersectionObserver;
   /// Movies and episodes: how far they were watched (0..100) for the bar,
@@ -212,10 +217,6 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
   private menuFromKeyboard = false;
 
   ngOnInit(): void {
-    const image = this.channel?.image;
-    if (image) {
-      this.logoCache.getLogo(image).then((src) => (this.logoSrc = src));
-    }
     this.watchVisibility();
     this.subscriptions.push(
       this.nowPlayingService.changed.subscribe(() => this.reloadNowPlaying()),
@@ -226,13 +227,13 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
     );
   }
 
-  /// Loads the now/next line once the tile comes near the viewport (a page
-  /// of 36 tiles would otherwise ask for 36 guides at once). Without
+  /// Loads the logo and the now/next line once the tile comes near the
+  /// viewport (a page of 36 tiles would otherwise ask for 36 of each at once). Without
   /// IntersectionObserver every tile counts as visible.
   private watchVisibility() {
     if (typeof IntersectionObserver === "undefined") {
       this.visible = true;
-      this.loadNowPlaying();
+      this.onVisible();
       return;
     }
     // Callbacks come often while scrolling: only re-enter the zone when the
@@ -252,8 +253,19 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
   }
 
   private onVisible() {
+    this.loadLogo();
     if (!this.nowPlayingRequested) this.loadNowPlaying();
     else this.updateNowPlaying();
+  }
+
+  private loadLogo() {
+    const image = this.channel?.image;
+    if (!this.visible || !image || this.logoFor === image) return;
+    this.logoFor = image;
+    this.logoCache.getLogo(image).then((src) => {
+      // The channel got another logo meanwhile.
+      if (this.logoFor === image) this.logoSrc = src;
+    });
   }
 
   /// Minute tick (and back in view): moves the progress bar on, or loads the
@@ -269,16 +281,43 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
       this.sourceName = this.getSourceName();
       this.countryCode = splitCountryPrefix(this.channel?.name).code;
       this.updateWatchProgress();
+      if (!changes["channel"].firstChange) this.channelChanged(changes["channel"].previousValue);
     }
     if (changes["format"] && !changes["format"].firstChange) {
       this.loadNowPlaying();
     }
   }
 
+  /// The tile stays when the list is refreshed in place, but its channel may
+  /// have another logo, name or stream now: what was loaded for the old one goes.
+  private channelChanged(previous?: Channel) {
+    const channel = this.channel;
+    if (previous?.image !== channel?.image) {
+      this.logoSrc = undefined;
+      this.logoFor = undefined;
+      this.showImage = true;
+      this.loadLogo();
+    }
+    if (
+      previous?.id !== channel?.id ||
+      previous?.name !== channel?.name ||
+      previous?.url !== channel?.url ||
+      previous?.epg_channel_id !== channel?.epg_channel_id
+    ) {
+      // The EPG is cached per channel id, which stays the same.
+      if (channel?.id !== undefined && previous?.id === channel.id) {
+        this.nowPlayingService.invalidate(channel.id);
+      }
+      this.reloadNowPlaying();
+    }
+  }
+
   private loadNowPlaying() {
     if (this.nowPlayingRequested || !this.visible || !this.showNowPlayingLine()) return;
     this.nowPlayingRequested = true;
+    const seq = ++this.nowPlayingSeq;
     this.nowPlayingService.getNowPlaying(this.channel!).then((nowPlaying) => {
+      if (seq !== this.nowPlayingSeq) return;
       if (!nowPlaying) {
         // Nothing on air now (a gap in the guide): drop the ended programme.
         this.nowPlaying = undefined;
@@ -303,6 +342,7 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
     this.nowPlayingProgress = 0;
     this.nowPlayingSummary = "";
     this.nowPlayingRequested = false;
+    this.nowPlayingSeq++;
     this.loadNowPlaying();
   }
 
@@ -405,14 +445,14 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
   onKeyDown(event: KeyboardEvent) {
     if ((event.key !== " " && event.key !== "Enter") || !event.shiftKey) return;
     event.preventDefault();
-    if (!event.repeat) this.toggleSelect.emit();
+    if (!event.repeat) this.toggleSelect.emit(false);
   }
 
   /** A click on the tile: plays/opens it, or with Ctrl/Cmd/Shift selects it. */
   onClick(event: MouseEvent) {
     if (selectionModifier(event)) {
       event.preventDefault();
-      this.toggleSelect.emit();
+      this.toggleSelect.emit(event.shiftKey);
       return;
     }
     void this.click();
@@ -461,13 +501,11 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
       if (this.opening) return;
       this.opening = true;
       try {
-        if (
-          this.channel.media_type == MediaType.serie &&
-          !this.memory.SeriesRefreshed.has(this.channel.id!)
-        ) {
+        if (this.channel.media_type == MediaType.serie) {
           try {
+            // Every time: a background refresh drops the episodes. While they
+            // are loaded the backend answers at once.
             await invoke("get_episodes", { channel: this.channel });
-            this.memory.SeriesRefreshed.set(this.channel.id!, true);
           } catch (e) {
             // Stay on this level: the series could not be loaded.
             this.error.handleError(e, this.translate.instant("TOAST.FETCH_SERIES_FAILED"));
@@ -507,6 +545,7 @@ export class ChannelTileComponent implements OnInit, OnChanges, OnDestroy, After
       if (record) {
         await invoke("play", { channel: this.channel, record: record, recordPath: file });
       } else {
+        this.memory.PlayerListLoadMore = this.memory.LibraryListLoadMore;
         await this.playback.play(this.channel!, this.memory.LibraryChannelList);
       }
     } catch (e) {

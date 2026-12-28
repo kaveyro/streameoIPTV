@@ -17,7 +17,9 @@ use anyhow::{Context, Result, anyhow, bail};
 use directories::ProjectDirs;
 use r2d2::{Pool, PooledConnection};
 use r2d2_sqlite::SqliteConnectionManager;
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use rusqlite_migration::{M, Migrations};
 
 const PAGE_SIZE: u8 = 36;
@@ -27,6 +29,9 @@ const NOT_IN_LOCKED_GROUP: &str =
     "\nAND (group_id IS NULL OR group_id NOT IN (SELECT id FROM groups WHERE locked = 1))";
 /// Group filter hiding groups locked by the parental PIN.
 const GROUP_NOT_LOCKED: &str = "\nAND (locked IS NULL OR locked = 0)";
+/// The order of the playlist. Rows from before `position` existed (until the
+/// next refresh) have none and were inserted in that order.
+const PROVIDER_ORDER: &str = "\nORDER BY source_id, position, id";
 /// The watch progress of movies and episodes, as extra result columns of a
 /// query over `channels` (see [`row_to_channel`]).
 const WATCH_PROGRESS_COLUMNS: &str = r#"
@@ -80,8 +85,7 @@ fn get_and_create_sqlite_db_path() -> String {
     path.to_string_lossy().to_string()
 }
 
-fn create_structure() -> Result<()> {
-    let sql = get_conn()?;
+fn create_structure(sql: &Connection) -> Result<()> {
     sql.execute_batch(
         r#"
 CREATE TABLE "sources" (
@@ -157,14 +161,24 @@ fn structure_exists() -> Result<bool> {
 
 pub fn create_or_initialize_db() -> Result<()> {
     if !structure_exists()? {
-        create_structure()?;
+        create_structure(&*get_conn()?)?;
     }
-    apply_migrations()?;
+    apply_migrations(&mut *get_conn()?)?;
     Ok(())
 }
 
-fn apply_migrations() -> Result<()> {
-    let mut sql = get_conn()?;
+/// A database of the current schema, empty but for a source with the id 1.
+#[cfg(test)]
+pub fn test_db() -> Connection {
+    let mut conn = Connection::open_in_memory().unwrap();
+    create_structure(&conn).unwrap();
+    apply_migrations(&mut conn).unwrap();
+    conn.execute("INSERT INTO sources (id, name) VALUES (1, 'Test')", [])
+        .unwrap();
+    conn
+}
+
+fn apply_migrations(sql: &mut Connection) -> Result<()> {
     let migrations = Migrations::new(vec![
         M::up(
             r#"
@@ -383,8 +397,36 @@ fn apply_migrations() -> Result<()> {
               );
             "#,
         ),
+        M::up(
+            r#"
+              -- The provider's order: ids stay with their channel now.
+              ALTER TABLE channels ADD COLUMN position INTEGER;
+              ALTER TABLE groups ADD COLUMN position INTEGER;
+              -- State of channels and groups a refresh no longer found.
+              CREATE TABLE IF NOT EXISTS "lost_state" (
+                "id" INTEGER PRIMARY KEY,
+                "source_id" INTEGER NOT NULL,
+                "is_group" INTEGER NOT NULL,
+                "name" TEXT NOT NULL,
+                "media_type" INTEGER,
+                "favorite" INTEGER NOT NULL DEFAULT 0,
+                "favorite_position" INTEGER,
+                "last_watched" INTEGER,
+                "hidden" INTEGER NOT NULL DEFAULT 0,
+                "locked" INTEGER NOT NULL DEFAULT 0,
+                "since" INTEGER NOT NULL
+              );
+              CREATE INDEX IF NOT EXISTS index_lost_state ON lost_state(source_id, is_group, name);
+              -- Series whose episodes were loaded since the last refresh.
+              CREATE TABLE IF NOT EXISTS "series_loaded" (
+                "source_id" INTEGER NOT NULL,
+                "series_id" INTEGER NOT NULL,
+                PRIMARY KEY (source_id, series_id)
+              );
+            "#,
+        ),
     ]);
-    migrations.to_latest(&mut sql)?;
+    migrations.to_latest(sql)?;
     Ok(())
 }
 
@@ -427,7 +469,7 @@ fn export_keychain_passwords_to_backup(path: &str) -> Result<()> {
     Ok(())
 }
 
-const BACKUP_TABLES: [&str; 8] = [
+const BACKUP_TABLES: [&str; 16] = [
     "sources",
     "groups",
     "channels",
@@ -436,13 +478,22 @@ const BACKUP_TABLES: [&str; 8] = [
     "settings",
     "epg",
     "scheduled_recordings",
+    "epg_mappings",
+    "favorite_lists",
+    "favorite_list_items",
+    "epg_alerts",
+    "epg_alert_applied",
+    "watch_progress",
+    "lost_state",
+    "series_loaded",
 ];
+/// Tables every version had: without them the file is something else.
+const FIRST_TABLES: [&str; 4] = ["sources", "groups", "channels", "settings"];
 
-fn validate_backup(path: &str) -> Result<()> {
-    let backup =
-        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .context("Failed to open backup file")?;
-    for table in BACKUP_TABLES {
+/// Checks a backup and brings it to the current schema, so one from an older
+/// version can be restored. Works on a copy: the user's file stays as it is.
+fn upgrade_backup(backup: &mut Connection) -> Result<()> {
+    for table in FIRST_TABLES {
         let exists: bool = backup
             .query_row(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
@@ -458,26 +509,33 @@ fn validate_backup(path: &str) -> Result<()> {
             ));
         }
     }
-    let backup_version: i64 = backup.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let live_version: i64 = get_conn()?.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if backup_version != live_version {
+    let version =
+        |sql: &Connection| sql.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0));
+    let mut current = Connection::open_in_memory()?;
+    create_structure(&current)?;
+    apply_migrations(&mut current)?;
+    let (backup_version, version) = (version(backup)?, version(&current)?);
+    if backup_version > version {
         return Err(anyhow!(
-            "Backup was created by a different app version (schema v{backup_version}, expected v{live_version}). Please create a fresh backup with this version."
+            "The backup comes from a newer version of the app (schema v{backup_version}, this one has v{version}). Please update the app first."
         ));
     }
-    Ok(())
+    apply_migrations(backup).context("The backup could not be converted to this version")
 }
 
 pub fn restore_database(path: String) -> Result<()> {
-    validate_backup(&path)?;
-    let mut sql = get_conn()?;
-    // ATTACH cannot run inside a transaction, so attach first,
-    // then wipe + copy atomically in a single transaction.
-    sql.execute("ATTACH DATABASE ?1 AS backup", params![path])?;
-    let result = restore_from_attached(&mut sql);
-    _ = sql
-        .execute("DETACH DATABASE backup", params![])
-        .map_err(|e| log(format!("{:?}", e)));
+    // Next to the database: the copy holds the passwords in plain text, which
+    // a shared temp folder is no place for. Deleted again in any case.
+    let copy = format!("{}.restore", get_and_create_sqlite_db_path());
+    let result = std::fs::copy(&path, &copy)
+        .context("Failed to read the backup file")
+        .and_then(|_| {
+            upgrade_backup(&mut Connection::open(&copy)?)?;
+            restore_upgraded(&copy)
+        });
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{copy}{suffix}"));
+    }
     if result.is_ok() {
         // Backups carry plaintext passwords; move them into this machine's
         // keychain (best-effort, failures leave the rows untouched).
@@ -486,15 +544,33 @@ pub fn restore_database(path: String) -> Result<()> {
     result
 }
 
-fn restore_from_attached(sql: &mut PooledConnection<SqliteConnectionManager>) -> Result<()> {
+fn restore_upgraded(path: &str) -> Result<()> {
+    let mut sql = get_conn()?;
+    // ATTACH cannot run inside a transaction, so attach first,
+    // then wipe + copy atomically in a single transaction.
+    sql.execute("ATTACH DATABASE ?1 AS backup", params![path])?;
+    let result = restore_from_attached(&mut sql);
+    _ = sql
+        .execute("DETACH DATABASE backup", params![])
+        .map_err(|e| log(format!("{:?}", e)));
+    result
+}
+
+fn restore_from_attached(sql: &mut Connection) -> Result<()> {
     let tx = sql.transaction()?;
     // Delete children first, insert parents first (FK order).
     for table in BACKUP_TABLES.iter().rev() {
         tx.execute(&format!("DELETE FROM {table}"), params![])?;
     }
     for table in BACKUP_TABLES {
+        // By name: the order depends on the versions a database went through.
+        let columns: Vec<String> = tx
+            .prepare("SELECT '\"' || name || '\"' FROM pragma_table_info(?)")?
+            .query_map(params![table], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let columns = columns.join(", ");
         tx.execute(
-            &format!("INSERT INTO {table} SELECT * FROM backup.{table}"),
+            &format!("INSERT INTO {table} ({columns}) SELECT {columns} FROM backup.{table}"),
             params![],
         )?;
     }
@@ -729,7 +805,17 @@ pub fn update_settings(map: HashMap<String, Option<String>>) -> Result<()> {
     Ok(())
 }
 
+/// Episodes stay known once their series was opened. They are listed inside
+/// it, and where they were put (favorites, history), not among everything.
+fn lists_no_episodes(filters: &Filters) -> bool {
+    filters.series_id.is_none()
+        && matches!(filters.view_type, view_type::ALL | view_type::CATEGORIES)
+}
+
 pub fn search(filters: Filters) -> Result<Vec<Channel>> {
+    if filters.continue_watching {
+        return continue_watching_on(&*get_conn()?, &filters);
+    }
     if filters.view_type == view_type::CATEGORIES
         && filters.group_id.is_none()
         && filters.series_id.is_none()
@@ -744,6 +830,7 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
     }
     let sql = get_conn()?;
     let offset = page_offset(filters.page);
+    let no_episodes = lists_no_episodes(&filters);
     let media_types = match filters.series_id.is_some() {
         true => vec![1],
         false => filters.media_types.clone().unwrap(),
@@ -794,6 +881,9 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
         sql_query += "\nAND group_id = ?";
         baked_params += 1;
     }
+    if no_episodes {
+        sql_query += "\nAND series_id IS NULL";
+    }
     if filters.season.is_some() {
         sql_query += "\nAND season_id = ?";
         baked_params += 1;
@@ -816,9 +906,10 @@ pub fn search(filters: Filters) -> Result<Vec<Channel>> {
         };
     } else if filters.sort == sort_type::NUMBER {
         sql_query += "\nORDER BY number IS NULL, number, name";
-    } else if filters.sort == sort_type::CUSTOM {
+    } else if matches!(filters.sort, sort_type::CUSTOM | sort_type::PROVIDER) {
         // Only favorites have an own order: elsewhere, the provider's.
-    } else if filters.sort != sort_type::PROVIDER {
+        sql_query += PROVIDER_ORDER;
+    } else {
         sql_query += &format!("\nORDER BY name {}", order);
     }
     sql_query += "\nLIMIT ?, ?";
@@ -1003,8 +1094,91 @@ fn apply_bulk_categories(
     Ok(())
 }
 
+/// Movies and episodes that were not watched to the end, latest first. Of a
+/// series only the episode watched last.
+fn continue_watching_on(sql: &Connection, filters: &Filters) -> Result<Vec<Channel>> {
+    let query = format!("%{}%", filters.query.as_deref().unwrap_or_default());
+    let mut sql_query = format!(
+        r#"
+        SELECT channels.*, {WATCH_PROGRESS_COLUMNS}
+        FROM channels
+        JOIN (
+          SELECT c.id AS latest_id, w.updated AS updated, ROW_NUMBER() OVER (
+            PARTITION BY c.source_id, COALESCE(c.series_id, -c.id) ORDER BY w.updated DESC
+          ) AS n
+          FROM watch_progress w
+          JOIN channels c ON c.source_id = w.source_id AND c.url = w.url
+          WHERE w.finished = 0 AND w.position IS NOT NULL
+          AND c.media_type = {movie} AND COALESCE(c.hidden, 0) = 0
+        ) ON latest_id = channels.id AND n = 1
+        WHERE name LIKE ? AND source_id IN ({sources})"#,
+        movie = media_type::MOVIE,
+        sources = generate_placeholders(filters.source_ids.len()),
+    );
+    if !filters.show_locked {
+        sql_query += NOT_IN_LOCKED_GROUP;
+        // Episodes have no group of their own, their series has.
+        sql_query += &format!(
+            r#"
+            AND NOT EXISTS (
+              SELECT 1 FROM channels s JOIN groups g ON g.id = s.group_id
+              WHERE g.locked = 1 AND s.media_type = {}
+              AND s.source_id = channels.source_id
+              AND s.url = CAST(channels.series_id AS TEXT)
+            )"#,
+            media_type::SERIE
+        );
+    }
+    sql_query += "\nORDER BY updated DESC, id LIMIT ?, ?";
+    let offset = page_offset(filters.page);
+    let mut params: Vec<&dyn rusqlite::ToSql> = vec![&query];
+    params.extend(to_to_sql(&filters.source_ids));
+    params.push(&offset);
+    params.push(&PAGE_SIZE);
+    let channels = sql
+        .prepare(&sql_query)?
+        .query_map(params_from_iter(params), row_to_channel)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(channels)
+}
+
+/// A movie or episode by its stored address.
+pub fn get_vod_by_url(source_id: i64, url: &str) -> Result<Option<Channel>> {
+    Ok(get_conn()?
+        .query_row(
+            "SELECT * FROM channels WHERE source_id = ? AND url = ? AND media_type = ? LIMIT 1",
+            params![source_id, url, media_type::MOVIE],
+            row_to_channel,
+        )
+        .optional()?)
+}
+
+/// The series an episode belongs to.
+pub fn get_series_of(episode: &Channel) -> Result<Option<Channel>> {
+    let (Some(series_id), Some(source_id)) = (episode.series_id, episode.source_id) else {
+        return Ok(None);
+    };
+    Ok(get_conn()?
+        .query_row(
+            "SELECT * FROM channels WHERE source_id = ? AND url = ? AND media_type = ? LIMIT 1",
+            params![source_id, series_id.to_string(), media_type::SERIE],
+            row_to_channel,
+        )
+        .optional()?)
+}
+
+/// What keeps the content of locked groups out of the hidden view.
+fn hidden_locks(show_locked: bool) -> (&'static str, &'static str) {
+    if show_locked {
+        ("", "")
+    } else {
+        (NOT_IN_LOCKED_GROUP, GROUP_NOT_LOCKED)
+    }
+}
+
 fn apply_bulk_hidden(filters: &Filters, field: &str, value: u8, keywords: &[String]) -> Result<()> {
     let sql = get_conn()?;
+    let (channel_lock, group_lock) = hidden_locks(filters.show_locked);
     let media_types = match filters.series_id.is_some() {
         true => vec![1],
         false => filters
@@ -1023,13 +1197,14 @@ fn apply_bulk_hidden(filters: &Filters, field: &str, value: u8, keywords: &[Stri
         AND media_type IN ({})
         AND source_id IN ({})
         AND url IS NOT NULL
-        AND hidden = 1
+        AND hidden = 1{}
         "#,
         field,
         value,
         get_keywords_sql(keywords.len()),
         generate_placeholders(media_types.len()),
-        generate_placeholders(filters.source_ids.len())
+        generate_placeholders(filters.source_ids.len()),
+        channel_lock
     );
     params.extend(to_to_sql(keywords));
     params.extend(to_to_sql(&media_types));
@@ -1046,13 +1221,14 @@ fn apply_bulk_hidden(filters: &Filters, field: &str, value: u8, keywords: &[Stri
             WHERE ({})
             AND source_id IN ({})
             AND (media_type IS NULL OR media_type IN ({}))
-            AND hidden = 1
+            AND hidden = 1{}
             "#,
             field,
             value,
             get_keywords_sql(keywords.len()),
             generate_placeholders(filters.source_ids.len()),
-            generate_placeholders(media_types.len())
+            generate_placeholders(media_types.len()),
+            group_lock
         );
         params_groups.extend(to_to_sql(keywords));
         params_groups.extend(to_to_sql(&filters.source_ids));
@@ -1106,6 +1282,9 @@ fn apply_bulk_channels(
     } else if filters.group_id.is_some() {
         sql_query += "\nAND group_id = ?";
     }
+    if lists_no_episodes(filters) {
+        sql_query += "\nAND series_id IS NULL";
+    }
     if filters.season.is_some() {
         sql_query += "\nAND season_id = ?";
     }
@@ -1133,7 +1312,11 @@ fn apply_bulk_channels(
 }
 
 fn search_hidden(filters: Filters) -> Result<Vec<Channel>> {
-    let sql = get_conn()?;
+    search_hidden_on(&*get_conn()?, filters)
+}
+
+fn search_hidden_on(sql: &Connection, filters: Filters) -> Result<Vec<Channel>> {
+    let (channel_lock, group_lock) = hidden_locks(filters.show_locked);
     let offset = page_offset(filters.page);
 
     let media_types = match filters.series_id.is_some() {
@@ -1156,28 +1339,31 @@ fn search_hidden(filters: Filters) -> Result<Vec<Channel>> {
 
     let sql_query = format!(
         r#"
-        SELECT id, image, name, series_id, source_id, stream_id, tv_archive, url, episode_num, hidden, media_type, NULL as group_id, NULL as season_id, favorite
+        SELECT id, image, name, source_id, stream_id, tv_archive, url, episode_num, hidden, media_type, group_id, season_id, favorite, epg_channel_id, number
         FROM channels
         WHERE ({})
         AND media_type IN ({})
         AND source_id IN ({})
-        AND hidden = 1
+        AND hidden = 1{}
         UNION ALL
-        SELECT id, image, name, NULL as series_id, source_id, NULL as stream_id, NULL as tv_archive, NULL as url, NULL as episode_num, hidden, 3 as media_type, NULL as group_id, NULL as season_id, 0 as favorite
+        SELECT id, image, name, source_id, NULL, NULL, NULL, NULL, hidden, {}, NULL, NULL, 0, NULL, NULL
         FROM groups
         WHERE ({})
         AND source_id IN ({})
         AND (media_type IS NULL OR media_type IN ({}))
-        AND hidden = 1
+        AND hidden = 1{}
         ORDER BY name ASC
         LIMIT ?, ?
         "#,
         keywords_sql,
         media_placeholders,
         source_placeholders,
+        channel_lock,
+        media_type::GROUP,
         keywords_sql,
         source_placeholders,
-        media_placeholders
+        media_placeholders,
+        group_lock
     );
 
     let mut params: Vec<&dyn rusqlite::ToSql> = Vec::new();
@@ -1195,11 +1381,12 @@ fn search_hidden(filters: Filters) -> Result<Vec<Channel>> {
     params.push(&offset);
     params.push(&PAGE_SIZE);
 
+    // A row that cannot be read is a mistake in the query, not in the data:
+    // skipping it silently once left this view empty.
     let channels: Vec<Channel> = sql
         .prepare(&sql_query)?
         .query_map(params_from_iter(params), row_to_channel)?
-        .filter_map(Result::ok)
-        .collect();
+        .collect::<rusqlite::Result<_>>()?;
 
     Ok(channels)
 }
@@ -1218,15 +1405,33 @@ fn generate_placeholders(size: usize) -> String {
     std::iter::repeat_n("?", size).collect::<Vec<_>>().join(",")
 }
 
+/// Notes that the episodes of a series are complete until the next refresh.
+/// Seasons the provider no longer has are removed.
+pub fn set_series_loaded(tx: &Transaction, series_id: u64, source_id: i64) -> Result<()> {
+    tx.execute(
+        r#"
+        DELETE FROM seasons WHERE source_id = ?1 AND series_id = ?2
+        AND id NOT IN (SELECT season_id FROM channels WHERE source_id = ?1 AND series_id = ?2 AND season_id IS NOT NULL)
+        "#,
+        params![source_id, series_id],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO series_loaded (source_id, series_id) VALUES (?, ?)",
+        params![source_id, series_id],
+    )?;
+    Ok(())
+}
+
+/// Whether the episodes of a series were loaded since the last refresh. Rows
+/// alone do not tell: half-watched episodes stay across refreshes.
 pub fn series_has_episodes(series_id: u64, source_id: i64) -> Result<bool> {
     let sql = get_conn()?;
     let series_exists = sql
         .query_row(
             r#"
       SELECT 1
-      FROM channels
+      FROM series_loaded
       WHERE series_id = ? AND source_id = ?
-      LIMIT 1
     "#,
             params![series_id, source_id],
             |row| row.get::<_, u8>(0),
@@ -1278,6 +1483,8 @@ pub fn search_group(filters: Filters) -> Result<Vec<Channel>> {
             _ => "ASC",
         };
         sql_query += &format!("\nORDER BY name {}", order);
+    } else {
+        sql_query += PROVIDER_ORDER;
     }
     sql_query += "\nLIMIT ?, ?";
     params.extend(to_to_sql(&keywords));
@@ -1334,7 +1541,7 @@ fn row_to_channel(row: &Row) -> std::result::Result<Channel, rusqlite::Error> {
         media_type: row.get("media_type")?,
         source_id: row.get("source_id")?,
         url: row.get("url")?,
-        favorite: row.get("favorite")?,
+        favorite: row.get::<_, Option<bool>>("favorite")?.unwrap_or(false),
         episode_num: row.get("episode_num")?,
         series_id: None,
         group: None,
@@ -1406,6 +1613,8 @@ pub fn delete_source(id: i64) -> Result<()> {
             "DELETE FROM watch_progress WHERE source_id = ?",
             params![id],
         )?;
+        tx.execute("DELETE FROM lost_state WHERE source_id = ?", params![id])?;
+        tx.execute("DELETE FROM series_loaded WHERE source_id = ?", params![id])?;
         let count = tx.execute("DELETE FROM sources WHERE id = ?", params![id])?;
         if count != 1 {
             return Err(anyhow!("No sources were deleted"));
@@ -1998,7 +2207,9 @@ where
     F: FnOnce(&Transaction) -> Result<T>,
 {
     let mut sql = get_conn()?;
-    let tx = sql.transaction()?;
+    // Immediate: a transaction that reads first and then finds another
+    // writer busy fails at once, without waiting for the busy timeout.
+    let tx = sql.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let result = f(&tx)?;
     tx.commit()?;
     Ok(result)
@@ -2024,22 +2235,6 @@ pub fn update_source(source: Source) -> Result<()> {
             source.id
         ],
     )?;
-    Ok(())
-}
-
-/// Distinct media types the source currently has channels for.
-pub fn get_media_types_of_source(tx: &Transaction, source_id: i64) -> Result<Vec<u8>> {
-    let types = tx
-        .prepare("SELECT DISTINCT media_type FROM channels WHERE source_id = ?")?
-        .query_map(params![source_id], |row| row.get::<_, u8>(0))?
-        .collect::<rusqlite::Result<Vec<u8>>>()?;
-    Ok(types)
-}
-
-pub fn wipe(tx: &Transaction, id: i64) -> Result<()> {
-    delete_seasons_by_source(tx, id)?;
-    delete_channels_by_source(tx, id)?;
-    delete_groups_by_source(tx, id)?;
     Ok(())
 }
 
@@ -2102,7 +2297,7 @@ pub fn get_preserve(tx: &Transaction, source_id: i64) -> Result<Vec<ChannelPrese
     let mut channels: Vec<ChannelPreserve> = tx
         .prepare(
             r#"
-              SELECT name, favorite, last_watched, hidden, favorite_position
+              SELECT name, favorite, last_watched, hidden, favorite_position, media_type, stream_id
               FROM channels
               WHERE (favorite = 1 OR last_watched IS NOT NULL OR hidden = 1)
               AND series_id IS NULL
@@ -2133,12 +2328,14 @@ pub fn get_preserve(tx: &Transaction, source_id: i64) -> Result<Vec<ChannelPrese
 fn row_to_channel_preserve(row: &Row) -> Result<ChannelPreserve, rusqlite::Error> {
     Ok(ChannelPreserve {
         name: row.get("name")?,
-        favorite: row.get("favorite")?,
+        favorite: row.get::<_, Option<bool>>("favorite")?.unwrap_or(false),
         last_watched: row.get("last_watched")?,
         hidden: row.get("hidden")?,
         is_group: false,
         locked: false,
         favorite_position: row.get("favorite_position")?,
+        media_type: row.get("media_type")?,
+        stream_id: row.get("stream_id")?,
     })
 }
 
@@ -2151,56 +2348,9 @@ fn row_to_group_preserve(row: &Row) -> Result<ChannelPreserve, rusqlite::Error> 
         is_group: true,
         locked: row.get::<_, Option<bool>>("locked")?.unwrap_or(false),
         favorite_position: None,
+        media_type: None,
+        stream_id: None,
     })
-}
-
-/// Scheduled recordings of a source with the name of their channel, captured
-/// before a refresh deletes the channels. Kept apart from [`get_preserve`],
-/// whose output is also exported to favorites backup files.
-pub fn get_recording_preserve(tx: &Transaction, source_id: i64) -> Result<Vec<(i64, String)>> {
-    let rows = tx
-        .prepare(
-            r#"
-              SELECT r.id, c.name
-              FROM scheduled_recordings r
-              JOIN channels c ON c.id = r.channel_id
-              WHERE c.source_id = ?
-            "#,
-        )?
-        .query_map(params![source_id], |row| Ok((row.get(0)?, row.get(1)?)))?
-        .collect::<rusqlite::Result<Vec<(i64, String)>>>()?;
-    Ok(rows)
-}
-
-/// Points recordings captured by [`get_recording_preserve`] at the refreshed
-/// channel of the same name; recordings whose channel is gone are removed
-/// instead of silently recording whatever channel now has the old id.
-pub fn restore_recording_preserve(
-    tx: &Transaction,
-    source_id: i64,
-    recordings: Vec<(i64, String)>,
-) -> Result<()> {
-    for (id, name) in recordings {
-        let channel_id: Option<i64> = tx
-            .query_row(
-                r#"
-                  SELECT id FROM channels
-                  WHERE source_id = ? AND name = ? AND media_type = ?
-                  LIMIT 1
-                "#,
-                params![source_id, name, media_type::LIVESTREAM],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match channel_id {
-            Some(channel_id) => tx.execute(
-                "UPDATE scheduled_recordings SET channel_id = ? WHERE id = ?",
-                params![channel_id, id],
-            )?,
-            None => tx.execute("DELETE FROM scheduled_recordings WHERE id = ?", params![id])?,
-        };
-    }
-    Ok(())
 }
 
 /// Puts favorites, history and hidden/locked state back on the channels and
@@ -2238,8 +2388,16 @@ pub fn restore_preserve(
                   UPDATE channels
                   SET favorite = ?, last_watched = ?, hidden = ?,
                       favorite_position = COALESCE(?, favorite_position)
-                  WHERE name = ?
-                  AND source_id = ?
+                  WHERE id = (
+                    -- One of several channels sharing the name: the same
+                    -- stream, else one of the same type without state yet.
+                    SELECT id FROM channels
+                    WHERE name = ?5 AND source_id = ?6 AND series_id IS NULL
+                    AND (?7 IS NULL OR media_type = ?7)
+                    ORDER BY COALESCE(stream_id = ?8, 0) DESC,
+                      COALESCE(favorite, 0) + COALESCE(hidden, 0), id
+                    LIMIT 1
+                  )
                 "#,
                 params![
                     item.favorite,
@@ -2247,7 +2405,9 @@ pub fn restore_preserve(
                     item.hidden,
                     item.favorite_position,
                     item.name,
-                    source_id
+                    source_id,
+                    item.media_type,
+                    item.stream_id
                 ],
             )?;
         }
@@ -2259,6 +2419,10 @@ pub fn analyze(tx: &Transaction) -> Result<()> {
     tx.execute("ANALYZE;", params![])?;
     Ok(())
 }
+
+/// History entries kept per type, so zapping through live TV does not push
+/// movies out.
+const HISTORY_PER_TYPE: u32 = 100;
 
 pub fn add_last_watched(id: i64) -> Result<()> {
     let sql = get_conn()?;
@@ -2272,18 +2436,18 @@ pub fn add_last_watched(id: i64) -> Result<()> {
     )?;
     sql.execute(
         r#"
-		  UPDATE channels
+          UPDATE channels
           SET last_watched = NULL
-          WHERE last_watched IS NOT NULL
-		  AND id NOT IN (
-				SELECT id
-				FROM channels
-				WHERE last_watched IS NOT NULL
-				ORDER BY last_watched DESC
-				LIMIT 36
-		  )
+          WHERE id IN (
+            SELECT id FROM (
+              SELECT id, ROW_NUMBER() OVER (PARTITION BY media_type ORDER BY last_watched DESC) AS n
+              FROM channels
+              WHERE last_watched IS NOT NULL
+            )
+            WHERE n > ?
+          )
         "#,
-        params![],
+        params![HISTORY_PER_TYPE],
     )?;
     Ok(())
 }
@@ -2298,6 +2462,7 @@ pub fn clear_history() -> Result<()> {
         "#,
         params![],
     )?;
+    sql.execute("UPDATE lost_state SET last_watched = NULL", params![])?;
     Ok(())
 }
 
@@ -2449,19 +2614,27 @@ pub fn get_scheduled_recordings() -> Result<Vec<ScheduledRecording>> {
     Ok(recordings)
 }
 
-/// Pending recordings whose window contains `now` (start <= now < end).
-pub fn get_due_recordings(now: i64) -> Result<Vec<ScheduledRecording>> {
+/// Pending recordings that have not ended yet and start by `until`, with the
+/// source of their channel.
+pub fn get_pending_recordings(
+    now: i64,
+    until: i64,
+) -> Result<Vec<(ScheduledRecording, Option<i64>)>> {
     let sql = get_conn()?;
     let recordings = sql
         .prepare(
             r#"
-            SELECT * FROM scheduled_recordings
-            WHERE status = 0
-            AND start_timestamp <= ?1
-            AND end_timestamp > ?1
+            SELECT r.*, c.source_id AS channel_source FROM scheduled_recordings r
+            LEFT JOIN channels c ON c.id = r.channel_id
+            WHERE r.status = 0
+            AND r.start_timestamp <= ?2
+            AND r.end_timestamp > ?1
+            ORDER BY r.start_timestamp
             "#,
         )?
-        .query_map(params![now], row_to_scheduled_recording)?
+        .query_map(params![now, until], |row| {
+            Ok((row_to_scheduled_recording(row)?, row.get("channel_source")?))
+        })?
         .filter_map(Result::ok)
         .collect();
     Ok(recordings)
@@ -2476,25 +2649,30 @@ pub fn set_scheduled_recording_status(id: i64, status: u8) -> Result<()> {
     Ok(())
 }
 
-/// Startup recovery for scheduled recordings:
-/// - rows stuck in 'recording' (1) belong to a previous app run whose ffmpeg is
-///   long gone, so they are marked failed (3);
-/// - pending rows (0) whose whole window already passed can never produce a
-///   file, so they are marked failed too.
-///
-/// Pending rows that already started but still have remaining time are left
-/// untouched: the scheduler's first tick picks them up as due and records the rest.
+/// Startup recovery for scheduled recordings: rows stuck in 'recording' (1)
+/// belong to a previous app run whose ffmpeg is long gone. While the programme
+/// still runs they go back to pending, so the first tick records the rest;
+/// otherwise they failed.
 pub fn recover_scheduled_recordings(now: i64) -> Result<()> {
     let sql = get_conn()?;
     sql.execute(
-        "UPDATE scheduled_recordings SET status = 3 WHERE status = 1",
-        params![],
-    )?;
-    sql.execute(
-        "UPDATE scheduled_recordings SET status = 3 WHERE status = 0 AND end_timestamp <= ?",
+        "UPDATE scheduled_recordings SET status = CASE WHEN end_timestamp > ? THEN 0 ELSE 3 END WHERE status = 1",
         params![now],
     )?;
     Ok(())
+}
+
+/// Marks pending recordings whose programme is over as failed (the app was
+/// closed or the computer slept) and returns their titles.
+pub fn expire_missed_recordings(now: i64) -> Result<Vec<Option<String>>> {
+    let sql = get_conn()?;
+    let titles = sql
+        .prepare(
+            "UPDATE scheduled_recordings SET status = 3 WHERE status = 0 AND end_timestamp <= ? RETURNING title",
+        )?
+        .query_map(params![now], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(titles)
 }
 
 fn row_to_scheduled_recording(row: &Row) -> Result<ScheduledRecording, rusqlite::Error> {
@@ -3550,15 +3728,125 @@ mod test_sql {
     use super::{country_like_patterns, get_preserve, restore_preserve};
     use rusqlite::Connection;
 
-    fn groups_db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
+    fn filters() -> crate::types::Filters {
+        serde_json::from_str(
+            r#"{"query":null,"source_ids":[1],"media_types":[0,1,2],"view_type":0,"page":1,
+              "series_id":null,"group_id":null,"use_keywords":false,"sort":0,"season":null}"#,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn test_episodes_are_listed_in_their_series_only() {
+        let mut f = filters();
+        assert!(super::lists_no_episodes(&f));
+        f.view_type = crate::view_type::FAVORITES;
+        assert!(!super::lists_no_episodes(&f));
+        f.view_type = crate::view_type::ALL;
+        f.series_id = Some(7);
+        assert!(!super::lists_no_episodes(&f));
+    }
+
+    #[test]
+    fn test_hidden_view_lists_hidden_entries() {
+        let conn = super::test_db();
         conn.execute_batch(
             r#"
-            CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT, image TEXT, source_id INTEGER,
-              media_type INTEGER, hidden INTEGER DEFAULT 0, locked INTEGER DEFAULT 0);
-            CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, source_id INTEGER,
-              favorite INTEGER DEFAULT 0, last_watched INTEGER, hidden INTEGER DEFAULT 0,
-              series_id INTEGER, favorite_position INTEGER);
+            INSERT INTO groups (id, name, source_id, hidden, locked) VALUES
+              (1, 'G', 1, 1, 0), (2, 'Adult', 1, 1, 1), (3, 'Open', 1, 0, 0);
+            INSERT INTO channels (name, url, source_id, media_type, hidden, favorite, group_id) VALUES
+              ('A', 'a', 1, 0, 1, 0, 3), ('B', 'b', 1, 0, 0, 0, 3), ('X', 'x', 1, 0, 1, 0, 2);
+            "#,
+        )
+        .unwrap();
+        let names = |f| -> Vec<String> {
+            super::search_hidden_on(&conn, f)
+                .unwrap()
+                .into_iter()
+                .map(|c| c.name)
+                .collect()
+        };
+        assert_eq!(names(filters()), ["A", "G"]);
+        let mut all = filters();
+        all.show_locked = true;
+        assert_eq!(names(all), ["A", "Adult", "G", "X"]);
+    }
+
+    #[test]
+    fn test_continue_watching() {
+        let conn = super::test_db();
+        conn.execute_batch(
+            r#"
+            INSERT INTO groups (id, name, source_id, locked) VALUES (1, 'Adult', 1, 1);
+            INSERT INTO channels (name, url, source_id, media_type, series_id, season_id, group_id) VALUES
+              ('Movie', 'm', 1, 1, NULL, NULL, NULL), ('Done', 'd', 1, 1, NULL, NULL, NULL),
+              ('Locked', 'l', 1, 1, NULL, NULL, 1),
+              ('E1', 'e1', 1, 1, 7, 1, NULL), ('E2', 'e2', 1, 1, 7, 1, NULL),
+              ('LE', 'le', 1, 1, 8, 1, NULL), ('LS', '8', 1, 2, NULL, NULL, 1);
+            INSERT INTO watch_progress (source_id, url, position, duration, finished, updated) VALUES
+              (1, 'm', 60, 100, 0, 10), (1, 'd', NULL, 100, 1, 20), (1, 'l', 60, 100, 0, 30),
+              (1, 'e1', 60, 100, 0, 11), (1, 'e2', 60, 100, 0, 12), (1, 'le', 60, 100, 0, 13);
+            "#,
+        )
+        .unwrap();
+        let list = super::continue_watching_on(&conn, &filters()).unwrap();
+        let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["E2", "Movie"]);
+        assert_eq!(list[0].watch_position, Some(60.0));
+        let mut open = filters();
+        open.show_locked = true;
+        assert_eq!(super::continue_watching_on(&conn, &open).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn test_restore_an_older_backup() {
+        let dir =
+            std::env::temp_dir().join(format!("streameo-test-restore-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("old.sqlite");
+        {
+            // A database as the very first version created it.
+            let mut old = Connection::open(&path).unwrap();
+            super::create_structure(&old).unwrap();
+            old.execute(
+                "INSERT INTO sources (name, source_type) VALUES ('Old', 1)",
+                [],
+            )
+            .unwrap();
+            super::upgrade_backup(&mut old).unwrap();
+        }
+        let mut live = super::test_db();
+        live.execute_batch(
+            "INSERT INTO favorite_lists (name) VALUES ('Mine'); INSERT INTO groups (name, source_id) VALUES ('G', 1);",
+        )
+        .unwrap();
+        live.execute(
+            "ATTACH DATABASE ?1 AS backup",
+            [path.to_string_lossy().to_string()],
+        )
+        .unwrap();
+        super::restore_from_attached(&mut live).unwrap();
+        live.execute("DETACH DATABASE backup", []).unwrap();
+        let (name, lists): (String, i64) = live
+            .query_row(
+                "SELECT name, (SELECT COUNT(*) FROM favorite_lists) FROM sources",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((name.as_str(), lists), ("Old", 0));
+        // A newer one, and something that is no backup.
+        let mut newer = super::test_db();
+        newer.execute_batch("PRAGMA user_version = 999").unwrap();
+        assert!(super::upgrade_backup(&mut newer).is_err());
+        assert!(super::upgrade_backup(&mut Connection::open_in_memory().unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn groups_db() -> Connection {
+        let conn = super::test_db();
+        conn.execute_batch(
+            r#"
             INSERT INTO groups (name, source_id, hidden, locked) VALUES
               ('Kids', 1, 0, 1), ('Adult', 1, 1, 1), ('News', 1, 0, 0);
             "#,

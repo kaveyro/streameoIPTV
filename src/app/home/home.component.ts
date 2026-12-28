@@ -12,10 +12,20 @@ import {
 } from "@angular/core";
 import { Router } from "@angular/router";
 import { AllowIn, ShortcutInput, KeyboardShortcutsModule } from "ng-keyboard-shortcuts";
-import { Subscription, debounceTime, filter, fromEvent, map, skip, take } from "rxjs";
+import {
+  Subject,
+  Subscription,
+  debounceTime,
+  filter,
+  firstValueFrom,
+  fromEvent,
+  map,
+  skip,
+  take,
+} from "rxjs";
 import { MemoryService, RemovedTile } from "../memory.service";
 import { NowPlayingService } from "../now-playing.service";
-import { WatchProgressService } from "../watch-progress.service";
+import { WatchProgress, WatchProgressService } from "../watch-progress.service";
 import { Channel } from "../models/channel";
 import { ViewMode } from "../models/viewMode";
 import { MediaType } from "../models/mediaType";
@@ -56,11 +66,17 @@ import { RecordingsComponent } from "../recordings/recordings.component";
 import { MatMenuModule } from "@angular/material/menu";
 import { ConfirmService } from "../confirm.service";
 import { BulkActionType } from "../models/bulkActionType";
+import { GuideScope, listScope } from "../tv-guide/guide-scope";
+import { LibrarySnapshot, LibraryStateService } from "./library-state.service";
 
 /// What the main area shows: the channel library (all view modes, also
 /// "continue watching"), the TV guide or the recordings. Frontend only; the
 /// backend view_type is only used by `search`.
 export type HomePanel = "library" | "guide" | "recordings";
+
+/// Where a list was: the pages loaded, how far it was scrolled and the tile
+/// with the keyboard focus.
+type LibraryPosition = Pick<Node, "page" | "scrollPosition" | "tileIndex">;
 
 /// Number of sidebar nav items (ids viewMode-0 .. viewMode-7).
 const NAV_ITEM_COUNT = 8;
@@ -188,13 +204,26 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   private readonly narrowListener = (event: MediaQueryListEvent) =>
     this.ngZone.run(() => (this.narrow = event.matches));
   panel: HomePanel = "library";
-  /// History restricted to movies/episodes, which resume where they were left.
+  /// History restricted to started, unfinished movies and episodes, which
+  /// resume where they were left (Filters.continue_watching).
   continueWatching = false;
-  /// The media filters of the other views, kept while "continue watching"
-  /// replaces them with movies only.
-  private savedMediaTypes?: MediaType[];
-  /// Group the TV guide is restricted to (the one open when it was opened).
+  /// Group the TV guide offers (the one open when it was opened).
   guideGroup?: { id: number; name: string };
+  /// Channels the TV guide lists; undefined: what was picked there last.
+  guideScope?: GuideScope;
+  /// How far the library is scrolled, kept while the guide or the recordings
+  /// cover it.
+  private libraryScrollY = 0;
+  /// The series that is open: a background refresh drops its episodes, so
+  /// they are asked for again before its level is reloaded.
+  private openSeries?: Channel;
+  /// The settings' default view (see LibrarySnapshot).
+  private defaultView: ViewMode = ViewMode.All;
+  /// Emits when a load is over (whatever became of it).
+  private readonly loadDone = new Subject<void>();
+  /// Bumped when the first page of another list is loaded.
+  private listSeq = 0;
+  private playerListMore?: Promise<boolean>;
   /// Country prefixes of the shown sources' names, most common first.
   countries: CountryCount[] = [];
   /// Sequence number of the latest loadCountries(); older answers are dropped.
@@ -259,6 +288,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     private watchProgress: WatchProgressService,
     private zoom: ZoomService,
     private confirm: ConfirmService,
+    private libraryState: LibraryStateService,
   ) {
     this.getSources();
     this.listenForAutoRefresh();
@@ -362,9 +392,10 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
           // the settings' default, until that default is changed.
           this.defaultSort = settings.default_sort ?? SortType.provider;
           const sort: SortType = this.storedSort() ?? this.defaultSort;
+          this.defaultView = settings.default_view ?? ViewMode.All;
           this.filters = {
             source_ids: Array.from(this.memory.Sources.keys()),
-            view_type: settings.default_view ?? ViewMode.All,
+            view_type: this.defaultView,
             media_types: [MediaType.livestream, MediaType.movie, MediaType.serie],
             page: 1,
             use_keywords: false,
@@ -377,7 +408,9 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
             sessionStorage.setItem("refreshedOnStart", "true");
             this.refreshOnStart().then((_) => _);
           }
-          this.load().then((_) => _);
+          const snapshot = this.libraryState.take();
+          if (snapshot && this.canRestore(snapshot)) void this.restoreLibrary(snapshot);
+          else this.load().then((_) => _);
           this.loadCountries();
           // After the filters: a remembered list that is gone gets dropped.
           void this.favoriteLists.load();
@@ -389,6 +422,124 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         this.error.handleError(e);
         this.loadFailed = true;
       });
+  }
+
+  /// The settings can have changed what the saved place was made of: another
+  /// default view is shown right away, and a series needs its source.
+  private canRestore(snapshot: LibrarySnapshot): boolean {
+    if (this.memory.Sources.size === 0 || snapshot.defaultView !== this.defaultView) return false;
+    return (
+      snapshot.filters.series_id === undefined ||
+      snapshot.filters.source_ids.every((id) => this.memory.Sources.has(id))
+    );
+  }
+
+  /**
+   * Back from the settings: the view, level, search, filters, pages and
+   * scroll position as they were, with newly loaded rows. A category or
+   * series that is gone meanwhile leads to the default view.
+   */
+  private async restoreLibrary(snapshot: LibrarySnapshot) {
+    const defaults = { ...this.filters! };
+    const pages = snapshot.filters.page;
+    this.filters = {
+      ...snapshot.filters,
+      // Sources can have been added, removed or switched off.
+      source_ids:
+        snapshot.filters.series_id === undefined
+          ? defaults.source_ids
+          : snapshot.filters.source_ids,
+      sort: defaults.sort,
+      favorite_list: defaults.favorite_list,
+      page: 1,
+    };
+    this.setPills(this.filters.media_types);
+    // Only series were shown and there is no such source any more.
+    if (this.activePillCount() === 0) this.resetMediaTypes();
+    snapshot.nodes.forEach((node) => this.nodeStack.add(node));
+    this.openSeries = snapshot.openSeries;
+    this.continueWatching = snapshot.continueWatching;
+    this.panel = snapshot.panel;
+    this.guideGroup = snapshot.guideGroup;
+    this.guideScope = snapshot.guideScope;
+    const query = this.filters.query ?? "";
+    this.setSearchValue(query);
+    this.prevSearchValue = query;
+    this.libraryScrollY = snapshot.scrollY;
+    this.gridLoading = true;
+    const seq = this.loadSeq;
+    const exists = await this.levelExists();
+    // The user moved on meanwhile (another view): that load counts.
+    if (this.loadSeq !== seq || this.destroyed) return;
+    if (!exists) {
+      this.filters = defaults;
+      this.setPills(defaults.media_types);
+      this.nodeStack.clear();
+      this.openSeries = undefined;
+      this.continueWatching = false;
+      this.setSearchValue("");
+      this.prevSearchValue = "";
+      this.libraryScrollY = 0;
+      if (this.guideScope === "group") this.panel = "library";
+      this.guideGroup = undefined;
+      this.guideScope = undefined;
+      await this.load();
+      return;
+    }
+    // No automatic loads before all pages are back.
+    this.restoring = true;
+    await this.load();
+    if (this.loadSeq !== seq + 1) {
+      this.restoring = false;
+      return;
+    }
+    await this.restorePosition({ page: pages, scrollPosition: snapshot.scrollY });
+  }
+
+  /// Whether the open category or series still has anything in it, whatever
+  /// the search and the media filters leave of it.
+  private async levelExists(): Promise<boolean> {
+    const filters = this.filters!;
+    if (filters.series_id === undefined && filters.group_id === undefined) return true;
+    try {
+      await this.loadOpenSeries();
+      const content = await this.fetchPage({
+        ...this.searchFilters(1),
+        query: "",
+        media_types: [MediaType.livestream, MediaType.movie, MediaType.serie],
+      });
+      return content.length > 0;
+    } catch (e) {
+      console.error(e);
+      return false;
+    }
+  }
+
+  /// Asks for the episodes of the open series; done at once while they are
+  /// loaded. Best effort: without them the level shows what there is.
+  private async loadOpenSeries() {
+    if (this.filters?.series_id === undefined || !this.openSeries) return;
+    await invoke("get_episodes", { channel: this.openSeries }).catch((e) => console.error(e));
+  }
+
+  /// Keeps what restoreLibrary() needs; only when the page goes away (it takes
+  /// the levels apart). Without filters the start failed: a place saved before
+  /// stays for the next try.
+  private saveLibrary() {
+    if (!this.filters) return;
+    const nodes: Node[] = [];
+    while (this.nodeStack.hasNodes()) nodes.unshift(this.nodeStack.pop());
+    this.libraryState.save({
+      filters: { ...this.filters, media_types: [...this.filters.media_types] },
+      nodes,
+      openSeries: this.openSeries,
+      continueWatching: this.continueWatching,
+      panel: this.panel,
+      guideGroup: this.guideGroup,
+      guideScope: this.guideScope,
+      scrollY: this.libraryScrollY,
+      defaultView: this.defaultView,
+    });
   }
 
   async refreshOnStart() {
@@ -442,6 +593,9 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   async addEvents() {
     this.subscriptions.push(this.memory.RemoveTile.subscribe((tile) => this.removeTile(tile)));
     this.subscriptions.push(
+      this.watchProgress.changed.subscribe((progress) => this.watchProgressChanged(progress)),
+    );
+    this.subscriptions.push(
       this.memory.SetFocus.subscribe((focus) => {
         this.focus = focus;
       }),
@@ -468,6 +622,12 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         this.clearSelection();
         if (dto.type == NodeType.Category) this.filters!.group_id = dto.id;
         else if (dto.type == NodeType.Series) {
+          this.openSeries = this.channels.find(
+            (c) =>
+              c.media_type === MediaType.serie &&
+              c.source_id === dto.sourceId &&
+              Number(c.url) === dto.id,
+          );
           this.filters!.series_id = dto.id;
           this.filters!.source_ids = [dto.sourceId!];
         } else if (dto.type == NodeType.Season) this.filters!.season = dto.id;
@@ -536,12 +696,26 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     this.mirrorPlayerList();
     setTimeout(() => {
       const lost = !document.activeElement || document.activeElement === document.body;
-      if (hadFocus && lost && this.channels.length > 0) {
+      // Not behind the player, whose keys would start the tile.
+      if (hadFocus && lost && this.channels.length > 0 && !this.memory.PlayerVisible) {
         this.focusTile(Math.min(index, this.channels.length - 1));
       }
     }, 0);
     // The list may no longer fill the window.
     this.scheduleFillCheck();
+  }
+
+  /// A movie or episode was finished or its progress cleared: "continue
+  /// watching" drops it, and may have an earlier episode of the series instead.
+  private watchProgressChanged(progress: WatchProgress) {
+    if (!this.isContinueWatching() || this.gridLoading) return;
+    if (!progress.finished && progress.position != null) return;
+    const channel = this.channels.find(
+      (c) => c.source_id === progress.source_id && c.url === progress.url,
+    );
+    if (!channel) return;
+    this.removeTile({ channel });
+    void this.refreshInPlace();
   }
 
   /**
@@ -552,7 +726,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   async refreshInPlace() {
     if (!this.filters) return;
     // Nothing shown yet (or an error instead): a plain load is the same.
-    if (this.gridLoading || this.loadFailed || this.panel !== "library") {
+    if (this.gridLoading || this.loadFailed) {
       await this.load();
       return;
     }
@@ -561,6 +735,8 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     const scrollY = window.scrollY;
     this.loading = true;
     try {
+      await this.loadOpenSeries();
+      if (seq !== this.loadSeq) return;
       let channels: Channel[] = [];
       let last: Channel[] = [];
       let page = 0;
@@ -590,6 +766,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         this.loading = false;
         this.scheduleFillCheck();
       }
+      this.loadDone.next();
     }
   }
 
@@ -704,6 +881,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     // load started (e.g. the query changed) is dropped, so an old page 2 is
     // never appended to a new page 1.
     const seq = ++this.loadSeq;
+    if (!more) this.listSeq++;
     // After tiles were dropped in place the backend's pages moved up: fetch
     // the last page again (the known tiles on it are skipped below).
     const refetch = more && this.removedSinceLoad > 0;
@@ -770,6 +948,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         // this check loads the next one.
         this.scheduleFillCheck();
       }
+      this.loadDone.next();
     }
   }
 
@@ -807,21 +986,63 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /// Mirror the directly-playable channels so the embedded player's side
-  /// list can switch channels without returning to the grid. The guide
-  /// publishes its own rows while it is shown.
+  /// list can switch channels without returning to the grid. A player that
+  /// plays from the guide keeps the guide's rows.
   private mirrorPlayerList() {
-    if (this.panel !== "library") return;
-    const following = this.memory.PlayerChannelList === this.memory.LibraryChannelList;
+    const following = this.playerFollows();
     this.memory.LibraryChannelList = this.channels.filter(
       (c) => c.media_type === MediaType.livestream || c.media_type === MediaType.movie,
     );
-    if (following) this.memory.PlayerChannelList = this.memory.LibraryChannelList;
+    this.memory.LibraryListLoadMore = this.loadMoreForPlayer;
+    if (following) {
+      this.memory.PlayerChannelList = this.memory.LibraryChannelList;
+      this.memory.PlayerListLoadMore = this.loadMoreForPlayer;
+    }
+  }
+
+  /// The player plays from the library's list.
+  private playerFollows(): boolean {
+    return this.memory.PlayerChannelList === this.memory.LibraryChannelList;
+  }
+
+  /// MemoryService.PlayerListLoadMore; calls meanwhile share one load.
+  private readonly loadMoreForPlayer = (): Promise<boolean> => {
+    this.playerListMore ??= this.extendPlayerList().finally(
+      () => (this.playerListMore = undefined),
+    );
+    return this.playerListMore;
+  };
+
+  /// Loads pages until the player's list grew (a page can hold only series).
+  /// False when the list is complete, loading failed, or the player does not
+  /// play from this list (any more).
+  private async extendPlayerList(): Promise<boolean> {
+    const length = this.memory.PlayerChannelList.length;
+    const list = this.listSeq;
+    const same = () => !this.destroyed && list === this.listSeq && this.playerFollows();
+    while (same()) {
+      if (this.memory.PlayerChannelList.length > length) return true;
+      // Somebody else is loading: that may be the page already.
+      if (this.loading || this.restoring) {
+        await firstValueFrom(this.loadDone, { defaultValue: undefined });
+        continue;
+      }
+      if (this.reachedMax) return false;
+      const page = this.filters?.page;
+      const removed = this.removedSinceLoad;
+      await this.load(true);
+      if (this.loadMoreFailed) return false;
+      // Nothing came of it (the refresh it can turn into failed).
+      if (this.filters?.page === page && this.removedSinceLoad === removed) return false;
+    }
+    return false;
   }
 
   /** Runs outside the Angular zone (see ngOnInit). */
   private onScroll() {
     const scrollPosition =
       window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
+    if (this.panel === "library") this.libraryScrollY = scrollPosition;
     const showScrollTop = scrollPosition > 300;
     if (showScrollTop !== this.showScrollTop) {
       this.ngZone.run(() => (this.showScrollTop = showScrollTop));
@@ -1079,12 +1300,20 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   /** "Clear filters" in the empty state: all media types, all countries. */
   async clearFilters() {
     if (!this.filters) return;
-    this.chkLiveStream = true;
-    this.chkMovie = true;
-    this.chkSerie = this.hasXtream;
-    this.filters.media_types = [MediaType.livestream, MediaType.movie, MediaType.serie];
+    this.resetMediaTypes();
     this.filters.country = undefined;
     await this.load();
+  }
+
+  private resetMediaTypes() {
+    this.filters!.media_types = [MediaType.livestream, MediaType.movie, MediaType.serie];
+    this.setPills(this.filters!.media_types);
+  }
+
+  private setPills(mediaTypes: MediaType[]) {
+    this.chkLiveStream = mediaTypes.includes(MediaType.livestream);
+    this.chkMovie = mediaTypes.includes(MediaType.movie);
+    this.chkSerie = this.hasXtream && mediaTypes.includes(MediaType.serie);
   }
 
   private setPill(mediaType: MediaType, active: boolean) {
@@ -1290,28 +1519,19 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     const sameMode =
       viewMode == this.filters.view_type && continueWatching === this.continueWatching;
     if (this.panel !== "library") {
-      this.panel = "library";
-      // Back to the view that was open before the guide/recordings: keep its
-      // position (group, query), just reload it.
+      // Back to the view that was open before the guide/recordings.
       if (sameMode) {
-        await this.load();
+        await this.returnToLibrary();
         return;
       }
+      this.panel = "library";
     } else if (sameMode && !this.nodeStack.hasNodes() && !this.filters.query) {
       return;
     }
     // Also the view already shown (its nav item or shortcut again), when
     // inside a category/series or searching: back to its top level.
-    if (continueWatching !== this.continueWatching) {
-      if (continueWatching) {
-        this.savedMediaTypes = [...this.filters.media_types];
-        this.filters.media_types = [MediaType.movie];
-      } else if (this.savedMediaTypes) {
-        this.filters.media_types = this.savedMediaTypes;
-        this.savedMediaTypes = undefined;
-      }
-      this.continueWatching = continueWatching;
-    }
+    this.continueWatching = continueWatching;
+    this.filters.continue_watching = continueWatching || undefined;
     this.filters.series_id = undefined;
     this.filters.group_id = undefined;
     this.filters.view_type = viewMode;
@@ -1349,6 +1569,11 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   focusSearch() {
+    if (this.panel !== "library") {
+      // The guide's own search; the recordings have none.
+      if (this.panel === "guide") document.getElementById("guide-search")?.focus();
+      return;
+    }
     if (this.searchFocused()) {
       this.selectFirstChannel();
       return;
@@ -1378,6 +1603,10 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   async goBackHotkey() {
+    if (this.panel !== "library") {
+      await this.returnToLibrary();
+      return;
+    }
     if (this.selection.size > 0) {
       this.clearSelection();
     } else if (this.memory.currentContextMenu?.menuOpen) {
@@ -1420,11 +1649,11 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
         node = this.nodeStack.pop();
         this.leaveLevel(node);
       }
-      if (node.query) {
-        this.setSearchValue(node.query);
-        this.prevSearchValue = node.query;
-        this.filters.query = node.query;
-      }
+      // Also an empty one: the search inside the level left stays there.
+      const query = node.query ?? "";
+      this.setSearchValue(query);
+      this.prevSearchValue = query;
+      this.filters.query = query;
       if (node.fromViewType && this.filters.view_type !== node.fromViewType) {
         this.filters.view_type = node.fromViewType;
       }
@@ -1441,6 +1670,7 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     if (node.type == NodeType.Category) this.filters.group_id = undefined;
     else if (node.type == NodeType.Series) {
       this.filters.series_id = undefined;
+      this.openSeries = undefined;
       this.filters.source_ids = Array.from(this.memory.Sources.keys());
     } else if (node.type == NodeType.Season) {
       this.filters.season = undefined;
@@ -1484,17 +1714,18 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
    * scrolls to where it was and, when the focus got lost with the old tiles,
    * puts it on the tile that was opened. Resolves to true in that case.
    */
-  private async restorePosition(node: Node): Promise<boolean> {
+  private async restorePosition(node: LibraryPosition): Promise<boolean> {
     this.restoring = true;
     try {
       return await this.restorePages(node);
     } finally {
       this.restoring = false;
+      this.loadDone.next();
       this.scheduleFillCheck();
     }
   }
 
-  private async restorePages(node: Node): Promise<boolean> {
+  private async restorePages(node: LibraryPosition): Promise<boolean> {
     let seq = this.loadSeq;
     const pages = Math.min(node.page ?? 1, MAX_RESTORED_PAGES);
     while (this.filters && this.filters.page < pages && !this.reachedMax && !this.loadMoreFailed) {
@@ -1520,17 +1751,50 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Shows the TV guide or the recordings instead of the channel library. */
   showPanel(panel: Exclude<HomePanel, "library">) {
     if (!this.filters || this.panel === panel) return;
+    if (this.panel === "library") {
+      this.libraryScrollY = window.scrollY;
+    }
     if (panel === "guide") {
       const group = this.filters.group_id;
       const node = this.nodeStack.findLast(NodeType.Category);
       this.guideGroup =
         group !== undefined ? { id: group, name: node?.name ?? String(group) } : undefined;
+      this.guideScope = this.guideContext();
     }
     this.panel = panel;
     // The panels handle their own keys; a stale focus area must not act there.
     this.focusArea = FocusArea.ViewMode;
     this.showScrollTop = false;
     window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  /// The channels the guide opens with: those of the category or favorites
+  /// shown; elsewhere (undefined) what was picked in the guide last.
+  private guideContext(): GuideScope | undefined {
+    if (this.guideGroup) return "group";
+    if (this.filters?.view_type !== ViewMode.Favorites) return undefined;
+    const list = this.filters.favorite_list;
+    return list === undefined ? "favorites" : listScope(list);
+  }
+
+  /**
+   * From the guide or the recordings back to the library as it was left: the
+   * loaded tiles at their position, then refreshed in place.
+   */
+  private async returnToLibrary() {
+    const top = this.libraryScrollY;
+    this.panel = "library";
+    // The focus goes with the panel: arrow keys start at the view's nav item.
+    this.focusArea = FocusArea.ViewMode;
+    this.focus = this.activeNavIndex();
+    // The tiles render after this change detection.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (this.panel !== "library" || this.destroyed) return;
+    window.scrollTo({ top, behavior: "instant" });
+    // A load that was under way when the panel opened goes on by itself. A
+    // longer list than a refresh loads again stays as it is, with its position.
+    if (this.gridLoading || (this.filters?.page ?? 1) > MAX_RESTORED_PAGES) return;
+    await this.refreshInPlace();
   }
 
   /** "Clear history" in the history's toolbar, after a confirmation. */
@@ -1556,14 +1820,40 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
     return channel.id !== undefined && this.selection.has(HomeComponent.key(channel));
   }
 
-  /** Ctrl/Cmd/Shift + click on a tile: in or out of the selection. */
-  toggleSelection(channel: Channel) {
+  /**
+   * Ctrl/Cmd + click on a tile: in or out of the selection. `range` (Shift +
+   * click): everything from the last selected tile to this one is added.
+   */
+  toggleSelection(channel: Channel, range = false) {
     if (channel.id === undefined || channel.id < 0) return;
     const key = HomeComponent.key(channel);
+    if (range && this.selectRange(key)) return;
     if (this.selection.has(key)) this.selection.delete(key);
     else this.selection.set(key, channel);
     // A new Map, so the bindings see the change.
     this.selection = new Map(this.selection);
+  }
+
+  /// Adds the tiles from the last selected one (the selection keeps the order
+  /// they were selected in) to `key`. False without such a tile.
+  private selectRange(key: string): boolean {
+    const last = [...this.selection.keys()].pop();
+    if (last === undefined || last === key) return false;
+    const from = this.channels.findIndex((c) => HomeComponent.key(c) === last);
+    const to = this.channels.findIndex((c) => HomeComponent.key(c) === key);
+    if (from === -1 || to === -1) return false;
+    const tiles = this.channels.slice(Math.min(from, to), Math.max(from, to) + 1);
+    if (from > to) tiles.reverse();
+    const selection = new Map(this.selection);
+    for (const tile of tiles) {
+      if (tile.id === undefined || tile.id < 0) continue;
+      const tileKey = HomeComponent.key(tile);
+      // Again at the end: the tile clicked is the last selected one now.
+      selection.delete(tileKey);
+      selection.set(tileKey, tile);
+    }
+    this.selection = selection;
+    return true;
   }
 
   clearSelection() {
@@ -1925,8 +2215,9 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
       if (isBackKey && event.key != "Backspace") this.closeTrackedModal();
       return;
     }
-    // Escape first clears a multi-selection (Backspace keeps going back).
-    if (event.key == "Escape" && this.selection.size > 0) {
+    // Escape first clears a multi-selection (Backspace keeps going back). Not
+    // one in the library behind the guide or the recordings.
+    if (event.key == "Escape" && this.selection.size > 0 && this.panel === "library") {
       event.preventDefault();
       this.clearSelection();
       return;
@@ -1974,12 +2265,14 @@ export class HomeComponent implements OnInit, AfterViewInit, OnDestroy {
 
   ngOnDestroy() {
     this.destroyed = true;
+    this.saveLibrary();
     if (this.scrollListener) window.removeEventListener("scroll", this.scrollListener);
     if (this.resizeListener) window.removeEventListener("resize", this.resizeListener);
     this.endObserver?.disconnect();
     if (this.fillTimer !== undefined) clearTimeout(this.fillTimer);
     this.narrowQuery.removeEventListener("change", this.narrowListener);
     this.subscriptions.forEach((x) => x.unsubscribe());
+    this.loadDone.complete();
     this.autoRefreshUnlisten?.();
   }
 }

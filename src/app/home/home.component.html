@@ -613,7 +613,7 @@
           [last]="i === channels.length - 1 && reachedMax"
           [selected]="selection.size > 0 && isSelected(channel)"
           (move)="moveChannel(i, $event)"
-          (toggleSelect)="toggleSelection(channel)"
+          (toggleSelect)="toggleSelection(channel, $event)"
         ></app-channel-tile>
       </div>
 
@@ -635,7 +635,8 @@
       </button>
       <div *ngIf="!gridLoading" #sentinel class="scroll-sentinel" aria-hidden="true"></div>
 
-      <!-- Ctrl/Cmd/Shift + click selects tiles; Escape clears the selection. -->
+      <!-- Ctrl/Cmd + click selects tiles, Shift + click a range; Escape clears
+           the selection. -->
       @if (selection.size > 0) {
         <div
           class="selection-bar"
@@ -685,7 +686,7 @@
          the panel when it is closed, as before. -->
     @defer (when panel === 'guide') {
       @if (panel === "guide") {
-        <app-tv-guide [group]="guideGroup"></app-tv-guide>
+        <app-tv-guide [group]="guideGroup" [(scope)]="guideScope"></app-tv-guide>
       }
     } @loading (after 150ms) {
       <div class="d-flex justify-content-center py-5 text-secondary" role="status">

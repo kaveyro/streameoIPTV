@@ -24,7 +24,11 @@ export class PlaybackService {
    * the player keeps the list it has.
    */
   async play(channel: Channel, channelList?: Channel[]): Promise<void> {
-    if (channelList) this.memory.PlayerChannelList = channelList;
+    if (channelList) {
+      this.memory.PlayerChannelList = channelList;
+      // Nothing to load further pages of.
+      if (channelList.length === 0) this.memory.PlayerListLoadMore = undefined;
+    }
     if (this.memory.UseExternalPlayer) {
       await invoke("play", { channel, record: false, recordPath: null });
     } else {

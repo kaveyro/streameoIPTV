@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Întreabă întotdeauna unde se salvează descărcările",
       "ALWAYS_ASK_DESC": "Deschide o fereastră de dialog pentru fiecare descărcare și înregistrare. Suprascrie calea înregistrărilor.",
       "RESET_DEFAULT": "Implicit",
-      "RESET_DEFAULT_TOOLTIP": "Salvează din nou înregistrările în folderul implicit"
+      "RESET_DEFAULT_TOOLTIP": "Salvează din nou înregistrările în folderul implicit",
+      "LEAD": "Începe înregistrarea mai devreme",
+      "LEAD_DESC": "Înregistrările programate încep cu atâtea minute înainte de emisiune.",
+      "TRAIL": "Oprește înregistrarea mai târziu",
+      "TRAIL_DESC": "Înregistrările programate se termină la atâtea minute după emisiune, în caz că se prelungește."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Port re-stream",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Backup bază de date",
-      "BACKUP_DESC": "Salvează toate sursele, canalele, favoritele și setările într-un fișier.",
+      "BACKUP_DESC": "Salvează toate sursele, canalele, favoritele, listele de favorite, atribuirile de ghid, pozițiile de reluare și setările într-un fișier.",
       "BACKUP_BTN": "Backup",
       "RESTORE": "Restaurează baza de date",
       "RESTORE_DESC": "Înlocuiește toate datele curente cu un backup salvat anterior.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} este acoperită de {{count}} surse – sursele duplicate doar încetinesc reîmprospătarea.",
       "REFRESHING": "Se reîmprospătează…",
       "STATUS_LOADING": "Se încarcă…",
-      "REMOVED_UNDO": "Sursa XMLTV a fost eliminată. Dă clic aici pentru a anula"
+      "REMOVED_UNDO": "Sursa XMLTV a fost eliminată. Dă clic aici pentru a anula",
+      "UNMATCHED": "Canale fără ghid",
+      "UNMATCHED_DESC": "Sugerează ghiduri cu nume asemănător; un clic atribuie ghidul tuturor variantelor canalului.",
+      "UNMATCHED_SHOW": "Afișează canalele",
+      "UNMATCHED_NONE": "Nu există canale fără ghid.",
+      "UNMATCHED_ASSIGN": "Atribuie ghidul {{guide}} canalului {{name}}"
     },
     "PARENTAL": {
       "DESC": "Protejează grupurile cu un PIN. Grupurile blocate și canalele lor rămân ascunse până când PIN-ul este introdus cu butonul lacăt de pe pagina principală. Blochează un grup din meniul său contextual din Categorii.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: ieși din ecran complet",
     "ERROR_RETRY_HINT": "Enter: încearcă din nou",
     "ERROR_LAST_HINT": "Backspace: canalul anterior",
-    "RECORDING_SOURCE_BUSY": "Înregistrarea „{{title}}” a început și are nevoie de conexiune – acest canal se poate opri."
+    "RECORDING_SOURCE_BUSY": "Înregistrarea „{{title}}” a început și are nevoie de conexiune – acest canal se poate opri.",
+    "RECONNECTING": "Se reconectează…",
+    "BACK_TO_LIVE": "Înapoi la live (End)",
+    "SLEEP_TIMER": "Temporizator de oprire (T)",
+    "SLEEP_SET": "Temporizator de oprire: {{minutes}} min",
+    "SLEEP_OFF": "Temporizator de oprire dezactivat",
+    "SLEEP_SOON": "Redarea se oprește în 1 minut – T: încă 15 minute"
   },
   "GUIDE": {
     "CHANNEL": "Canal",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Reîncarcă programul pentru {{name}}",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Înregistrare programată",
-    "STATE_REMINDER_SET": "Memento setat"
+    "STATE_REMINDER_SET": "Memento setat",
+    "CHANNELS_LABEL": "Canale afișate în ghid",
+    "ALL_CHANNELS": "Toate canalele"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} înregistrări sau descărcări rulează ori încep în curând. La ieșire sunt oprite; o emisiune care încă rulează va fi înregistrată în continuare la următoarea pornire.",
     "QUIT_CONFIRM": "Ieșire",
     "QUIT_CANCEL": "Anulează",
-    "REMINDER_SOON_BODY": "Începe în {minutes} min pe {channel}"
+    "REMINDER_SOON_BODY": "Începe în {minutes} min pe {channel}",
+    "RECORDING_MISSED": "Înregistrare ratată: {title}",
+    "RECORDING_INCOMPLETE": "Înregistrare incompletă: {title}"
   }
 }

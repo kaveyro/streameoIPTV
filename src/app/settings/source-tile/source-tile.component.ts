@@ -177,7 +177,6 @@ export class SourceTileComponent {
   }
 
   async refresh() {
-    if (this.source?.source_type == SourceType.Xtream) this.memory.SeriesRefreshed.clear();
     await this.memory.tryIPC(
       this.translate.instant("TOAST.SOURCE_UPDATED"),
       this.translate.instant("TOAST.SOURCE_REFRESH_FAILED"),

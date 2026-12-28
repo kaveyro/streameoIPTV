@@ -16,9 +16,11 @@ use types::{
 
 pub mod auto_refresh;
 pub mod bulk_action_type;
+pub mod children;
 pub mod credentials;
 pub mod diagnostics;
 pub mod epg;
+pub mod importer;
 pub mod log;
 pub mod logo_cache;
 pub mod m3u;
@@ -42,6 +44,7 @@ pub mod tray;
 pub mod types;
 pub mod utils;
 pub mod view_type;
+pub mod wake;
 pub mod xmltv;
 pub mod xtream;
 
@@ -198,6 +201,9 @@ pub fn run() {
             set_epg_mapping,
             get_xmltv_status,
             get_epg_coverage,
+            get_unmatched_epg_channels,
+            assign_epg_suggestion,
+            prepare_update,
             search_programmes,
             get_countries,
             logo_cache::get_cached_logo
@@ -888,6 +894,37 @@ fn get_xmltv_status() -> Result<Vec<types::XmltvSourceStatus>, String> {
 #[tauri::command(async)]
 fn get_epg_coverage() -> Result<types::EpgCoverage, String> {
     epg::coverage().map_err(map_err_frontend)
+}
+
+#[tauri::command(async)]
+fn get_unmatched_epg_channels(
+    show_locked: Option<bool>,
+) -> Result<types::UnmatchedChannels, String> {
+    epg::unmatched_channels(show_locked.unwrap_or(false)).map_err(map_err_frontend)
+}
+
+/// Assigns one guide channel to all feeds of a channel.
+#[tauri::command(async)]
+fn assign_epg_suggestion(channel_ids: Vec<i64>, xmltv_id: String) -> Result<(), String> {
+    let run = || -> anyhow::Result<()> {
+        for id in channel_ids {
+            let channel = sql::get_channel_by_id(id)?;
+            if let Some(source_id) = channel.source_id {
+                sql::set_epg_mapping(source_id, &channel.name, Some(&xmltv_id))?;
+            }
+        }
+        Ok(())
+    };
+    run().map_err(map_err_frontend)
+}
+
+/// Before an update is installed: its files cannot be replaced while mpv or
+/// ffmpeg run. Recordings go on after the restart.
+#[tauri::command]
+async fn prepare_update(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Result<(), String> {
+    recording_scheduler::stop_for_update();
+    restream::kill_sync();
+    player::destroy(app, state).await.map_err(map_err_frontend)
 }
 
 #[tauri::command(async)]

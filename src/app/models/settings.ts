@@ -34,4 +34,8 @@ export class Settings {
   /// Minutes before the programme starts that a reminder fires (0-60,
   /// unset means 0: at the start).
   reminder_lead_minutes?: number;
+  /// Minutes a scheduled recording starts before and ends after the
+  /// programme (0-60; unset means 2 and 5).
+  recording_lead_minutes?: number;
+  recording_trail_minutes?: number;
 }

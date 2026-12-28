@@ -2,6 +2,7 @@ import { Injectable } from "@angular/core";
 import { check, Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
 import { NgbModal } from "@ng-bootstrap/ng-bootstrap";
 import { TranslateService } from "@ngx-translate/core";
 import { MemoryService } from "./memory.service";
@@ -68,6 +69,18 @@ export class UpdateService {
     }
   }
 
+  /**
+   * The installer ends the app: playback, the restream and running recordings
+   * are stopped cleanly before. Only once everything is downloaded, a failed
+   * download must not cost a recording.
+   */
+  private async prepare() {
+    // The player must not reconnect or rebuild itself in the middle of it.
+    this.memory.PlayerReset.next();
+    // The user confirmed the update: a failure here does not hold it up.
+    await invoke("prepare_update").catch((e) => console.error(e));
+  }
+
   private async offer(update: Update) {
     const modalRef = this.modal.open(UpdateModalComponent, {
       backdrop: "static",
@@ -79,7 +92,11 @@ export class UpdateService {
     // The dialog asks about running work first, then downloads with its
     // progress shown. The user explicitly asked for the install, so the dialog
     // reports a failure even for the quiet startup check.
-    const install: UpdateInstaller = (onEvent) => update.downloadAndInstall(onEvent);
+    const install: UpdateInstaller = async (onEvent) => {
+      await update.download(onEvent);
+      await this.prepare();
+      await update.install();
+    };
     modalRef.componentInstance.install = install;
     // The startup check can resolve while a channel is playing; the native
     // video would cover the dialog.

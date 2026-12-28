@@ -10,7 +10,7 @@ use std::{
 static STRINGS: LazyLock<RwLock<HashMap<String, String>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
-const DEFAULTS: [(&str, &str); 16] = [
+const DEFAULTS: [(&str, &str); 18] = [
     ("tray_show", "Show"),
     ("tray_quit", "Quit"),
     ("tray_pause", "Play/Pause"),
@@ -21,6 +21,11 @@ const DEFAULTS: [(&str, &str); 16] = [
     ("recording_started", "Recording started: {title}"),
     ("recording_finished", "Recording finished: {title}"),
     ("recording_failed", "Recording failed: {title}"),
+    ("recording_missed", "Recording missed: {title}"),
+    (
+        "recording_incomplete",
+        "Recording incomplete, the stream was interrupted: {title}",
+    ),
     ("scheduled_program", "Scheduled program"),
     ("local_livestream", "Local livestream"),
     ("quit_title", "Quit streameoIPTV?"),

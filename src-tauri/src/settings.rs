@@ -41,6 +41,12 @@ pub const XMLTV_STATUS: &str = "xmltvStatus";
 pub const COUNTRY_PREFIX: &str = "countryPrefix";
 pub const AUTO_FALLBACK: &str = "autoFallback";
 pub const REMINDER_LEAD_MINUTES: &str = "reminderLeadMinutes";
+const RECORDING_LEAD_MINUTES: &str = "recordingLeadMinutes";
+const RECORDING_TRAIL_MINUTES: &str = "recordingTrailMinutes";
+/// Programmes rarely start and end on time: how much more is recorded.
+const DEFAULT_RECORDING_LEAD: u16 = 2;
+const DEFAULT_RECORDING_TRAIL: u16 = 5;
+const MAX_RECORDING_PADDING: u16 = 60;
 /// Reminders fire at most this long before the programme.
 pub const MAX_REMINDER_LEAD_MINUTES: u16 = 60;
 
@@ -136,6 +142,10 @@ pub fn get_settings() -> Result<Settings> {
         country_prefix: map.get(COUNTRY_PREFIX).map(|s| s.to_string()),
         auto_fallback: map.get(AUTO_FALLBACK).and_then(|s| s.parse().ok()),
         reminder_lead_minutes: map.get(REMINDER_LEAD_MINUTES).and_then(|s| s.parse().ok()),
+        recording_lead_minutes: map.get(RECORDING_LEAD_MINUTES).and_then(|s| s.parse().ok()),
+        recording_trail_minutes: map
+            .get(RECORDING_TRAIL_MINUTES)
+            .and_then(|s| s.parse().ok()),
     };
     Ok(settings)
 }
@@ -224,6 +234,15 @@ pub fn update_settings(settings: Settings) -> Result<()> {
         let minutes = minutes.min(MAX_REMINDER_LEAD_MINUTES);
         map.insert(REMINDER_LEAD_MINUTES.to_string(), Some(minutes.to_string()));
     }
+    for (key, minutes) in [
+        (RECORDING_LEAD_MINUTES, settings.recording_lead_minutes),
+        (RECORDING_TRAIL_MINUTES, settings.recording_trail_minutes),
+    ] {
+        if let Some(minutes) = minutes {
+            let minutes = minutes.min(MAX_RECORDING_PADDING);
+            map.insert(key.to_string(), Some(minutes.to_string()));
+        }
+    }
     if let Some(country_prefix) = settings.country_prefix {
         map.insert(COUNTRY_PREFIX.to_string(), Some(country_prefix));
     }
@@ -256,6 +275,18 @@ pub fn update_settings(settings: Settings) -> Result<()> {
     }
     sql::update_settings(map)?;
     Ok(())
+}
+
+/// Seconds recorded before and after a scheduled programme.
+pub fn get_recording_padding() -> (i64, i64) {
+    let settings = get_settings().unwrap_or_default();
+    let seconds = |minutes: Option<u16>, default: u16| {
+        i64::from(minutes.unwrap_or(default).min(MAX_RECORDING_PADDING)) * 60
+    };
+    (
+        seconds(settings.recording_lead_minutes, DEFAULT_RECORDING_LEAD),
+        seconds(settings.recording_trail_minutes, DEFAULT_RECORDING_TRAIL),
+    )
 }
 
 pub fn get_default_record_path() -> Result<String> {

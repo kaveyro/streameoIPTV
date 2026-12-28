@@ -83,6 +83,7 @@ fn start_ffmpeg_listening(channel: Channel, restream_dir: PathBuf) -> Result<Chi
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| crate::utils::friendly_spawn_error(FFMPEG_BIN_NAME, e))?;
+    crate::children::guard_std(&child);
     Ok(child)
 }
 

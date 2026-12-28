@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "Chiedi sempre dove salvare i download",
       "ALWAYS_ASK_DESC": "Apri una finestra di dialogo file per ogni download e registrazione. Ha la precedenza sul percorso di registrazione.",
       "RESET_DEFAULT": "Predefinita",
-      "RESET_DEFAULT_TOOLTIP": "Salva di nuovo le registrazioni nella cartella predefinita"
+      "RESET_DEFAULT_TOOLTIP": "Salva di nuovo le registrazioni nella cartella predefinita",
+      "LEAD": "Inizia a registrare in anticipo",
+      "LEAD_DESC": "Le registrazioni programmate iniziano questi minuti prima del programma.",
+      "TRAIL": "Termina di registrare in ritardo",
+      "TRAIL_DESC": "Le registrazioni programmate terminano questi minuti dopo il programma, nel caso si prolunghi."
     },
     "NETWORK": {
       "RESTREAM_PORT": "Porta di re-stream",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "Backup del database",
-      "BACKUP_DESC": "Salva tutte le sorgenti, i canali, i preferiti e le impostazioni in un file.",
+      "BACKUP_DESC": "Salva tutte le sorgenti, i canali, i preferiti, gli elenchi di preferiti, le assegnazioni della guida, le posizioni di ripresa e le impostazioni in un file.",
       "BACKUP_BTN": "Backup",
       "RESTORE": "Ripristina database",
       "RESTORE_DESC": "Sostituisci tutti i dati attuali con un backup salvato in precedenza.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} è coperto da {{count}} fonti – le fonti doppie rendono solo più lento l’aggiornamento.",
       "REFRESHING": "Aggiornamento…",
       "STATUS_LOADING": "Caricamento…",
-      "REMOVED_UNDO": "Fonte XMLTV rimossa. Fai clic qui per annullare"
+      "REMOVED_UNDO": "Fonte XMLTV rimossa. Fai clic qui per annullare",
+      "UNMATCHED": "Canali senza guida",
+      "UNMATCHED_DESC": "Suggerisce guide con un nome simile; un clic assegna la guida a tutte le varianti del canale.",
+      "UNMATCHED_SHOW": "Mostra canali",
+      "UNMATCHED_NONE": "Non ci sono canali senza guida.",
+      "UNMATCHED_ASSIGN": "Assegna la guida {{guide}} a {{name}}"
     },
     "PARENTAL": {
       "DESC": "Proteggi i gruppi con un PIN. I gruppi bloccati e i loro canali restano nascosti finché il PIN non viene inserito con il pulsante del lucchetto nella pagina iniziale. Blocca un gruppo dal suo menu contestuale in Categorie.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: esci da schermo intero",
     "ERROR_RETRY_HINT": "Invio: riprova",
     "ERROR_LAST_HINT": "Backspace: canale precedente",
-    "RECORDING_SOURCE_BUSY": "La registrazione «{{title}}» è iniziata e richiede la connessione – questo canale potrebbe interrompersi."
+    "RECORDING_SOURCE_BUSY": "La registrazione «{{title}}» è iniziata e richiede la connessione – questo canale potrebbe interrompersi.",
+    "RECONNECTING": "Riconnessione…",
+    "BACK_TO_LIVE": "Torna alla diretta (Fine)",
+    "SLEEP_TIMER": "Timer di spegnimento (T)",
+    "SLEEP_SET": "Timer di spegnimento: {{minutes}} min",
+    "SLEEP_OFF": "Timer di spegnimento disattivato",
+    "SLEEP_SOON": "La riproduzione si ferma tra 1 minuto – T: altri 15 minuti"
   },
   "GUIDE": {
     "CHANNEL": "Canale",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "Ricarica il palinsesto di {{name}}",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "Registrazione programmata",
-    "STATE_REMINDER_SET": "Promemoria impostato"
+    "STATE_REMINDER_SET": "Promemoria impostato",
+    "CHANNELS_LABEL": "Canali mostrati nella guida",
+    "ALL_CHANNELS": "Tutti i canali"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} registrazioni o download sono in corso o stanno per iniziare. Uscendo verranno interrotti; un programma ancora in onda verrà registrato al prossimo avvio.",
     "QUIT_CONFIRM": "Esci",
     "QUIT_CANCEL": "Annulla",
-    "REMINDER_SOON_BODY": "Inizia tra {minutes} min su {channel}"
+    "REMINDER_SOON_BODY": "Inizia tra {minutes} min su {channel}",
+    "RECORDING_MISSED": "Registrazione persa: {title}",
+    "RECORDING_INCOMPLETE": "Registrazione incompleta: {title}"
   }
 }

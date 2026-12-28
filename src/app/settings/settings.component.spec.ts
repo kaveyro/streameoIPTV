@@ -3,7 +3,12 @@ import { ToastrService } from "ngx-toastr";
 
 import { Router } from "@angular/router";
 import { NgbModal, NgbModalRef } from "@ng-bootstrap/ng-bootstrap";
-import { SettingsComponent, clampReminderLead, isValidRestreamPort } from "./settings.component";
+import {
+  SettingsComponent,
+  clampRecordingPadding,
+  clampReminderLead,
+  isValidRestreamPort,
+} from "./settings.component";
 import { UpdateService } from "../update.service";
 import { ConfirmService } from "../confirm.service";
 import { LanguageService } from "../language.service";
@@ -185,6 +190,26 @@ describe("SettingsComponent", () => {
     expect(component.duplicateCountries).toEqual([]);
   });
 
+  it("lists the guides of Xtream sources and offers the channels without one", async () => {
+    await create({
+      get_xmltv_sources: [],
+      get_xmltv_status: [
+        { url: "xtream:7", updated: Math.floor(Date.now() / 1000), programmes: 9, channels: 3 },
+        { url: "xtream:8", error: "HTTP 404" },
+      ],
+      get_epg_coverage: { live: 5, matched: 3 },
+    });
+    component.sources = [{ id: 7, name: "Provider", enabled: true, source_type: 2 }];
+    await component.loadXmltvStatus();
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    // Of a source that is gone (8) nothing is shown.
+    const items = [...host.querySelectorAll(".xmltv-item")].map((x) => x.textContent);
+    expect(items.length).toBe(1);
+    expect(items[0]).toContain("Provider (Xtream)");
+    expect(host.querySelector("app-epg-unmatched")).not.toBeNull();
+  });
+
   it("refreshes the XMLTV guides and reloads their status", async () => {
     await create({ get_xmltv_sources: ["https://a.test/epg.xml"] });
     const changed = spyOn(TestBed.inject(NowPlayingService), "xmltvChanged");
@@ -303,6 +328,43 @@ describe("SettingsComponent", () => {
     expect(clampReminderLead(-5)).toBe(0);
     expect(clampReminderLead(undefined)).toBe(0);
     expect(clampReminderLead(7.4)).toBe(7);
+  });
+
+  it("saves how early and late recordings run, empty for the default", async () => {
+    await create({ get_settings: { recording_trail_minutes: 10 } });
+    const field = (which: string) =>
+      element.querySelector(`#set-recording-${which}`) as HTMLInputElement;
+    const enter = async (which: string, value: string) => {
+      field(which).value = value;
+      field(which).dispatchEvent(new Event("change"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      await settle();
+      return callsOf(calls, "update_settings").at(-1)?.args["settings"] as Settings;
+    };
+    expect([field("lead").value, field("lead").placeholder]).toEqual(["", "2"]);
+    expect([field("trail").value, field("trail").placeholder]).toEqual(["10", "5"]);
+    expect((await enter("lead", "90")).recording_lead_minutes).toBe(60);
+    expect(field("lead").value).toBe("60");
+    expect((await enter("lead", "0")).recording_lead_minutes).toBe(0);
+    expect((await enter("trail", "")).recording_trail_minutes).toBe(5);
+    expect(field("trail").value).toBe("5");
+    expect(clampRecordingPadding(-3, 2)).toBe(0);
+    expect(clampRecordingPadding(NaN, 2)).toBe(2);
+  });
+
+  it("updates the coverage from the channels without guide", async () => {
+    await create({
+      get_xmltv_sources: ["https://a.test/epg.xml"],
+      get_epg_coverage: { live: 10, matched: 4 },
+      get_unmatched_epg_channels: { live: 10, matched: 5, entries: [] },
+    });
+    component.setCategory("epg");
+    await settle();
+    fixture.detectChanges();
+    expect(callsOf(calls, "get_unmatched_epg_channels").length).toBe(0);
+    element.querySelector<HTMLElement>(".unmatched-load")?.click();
+    await settle();
+    expect(component.epgCoverage).toEqual({ live: 10, matched: 5 });
   });
 
   it("saves and applies the country prefix mode", async () => {

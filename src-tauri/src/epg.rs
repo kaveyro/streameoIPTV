@@ -16,7 +16,10 @@ use tokio::sync::Mutex;
 
 use crate::{
     log, source_type, sql,
-    types::{AppState, Channel, EPG, EPGNotify, EpgCoverage, ProgrammeHit},
+    types::{
+        AppState, Channel, EPG, EPGNotify, EpgCoverage, EpgSuggestion, ProgrammeHit,
+        UnmatchedChannel, UnmatchedChannels, UnmatchedEntry,
+    },
     utils, xmltv, xtream,
 };
 
@@ -178,13 +181,12 @@ pub async fn get_epg_combined(channel: Channel) -> Result<Vec<EPG>> {
     }
     // A channel assigned by hand keeps its choice, even while that guide is empty.
     if programmes.is_empty() && !is_mapped {
-        let norm = xmltv::normalize_name(&channel.name);
-        if !norm.is_empty() {
-            let candidates = sql::get_xmltv_channel_candidates(&norm, now)?;
-            if let Some(id) = xmltv::pick_channel(&channel.name, candidates) {
-                programmes = xmltv::programmes_for_channel(&id, now)?;
-                xmltv_id = id;
-            }
+        let found = xmltv::find_by_name(&channel.name, |key| {
+            sql::get_xmltv_channel_candidates(key, now)
+        })?;
+        if let Some(id) = found {
+            programmes = xmltv::programmes_for_channel(&id, now)?;
+            xmltv_id = id;
         }
     }
     let mut epgs = Vec::with_capacity(programmes.len());
@@ -255,13 +257,98 @@ impl EpgResolver {
         {
             return Some(id.to_string());
         }
-        let ids = self.index.get(&xmltv::normalize_name(&channel.name))?;
-        let candidates = ids
-            .iter()
-            .map(|id| (id.clone(), self.counts.get(id).copied().unwrap_or(0)))
-            .collect();
-        xmltv::pick_channel(&channel.name, candidates)
+        xmltv::find_by_name(&channel.name, |key| {
+            Ok(self
+                .index
+                .get(key)
+                .into_iter()
+                .flatten()
+                .map(|id| (id.clone(), self.counts.get(id).copied().unwrap_or(0)))
+                .collect())
+        })
+        .ok()
+        .flatten()
     }
+
+    /// Every guide channel with upcoming programmes, by normalized name.
+    fn suggester(&self) -> xmltv::Suggester {
+        xmltv::Suggester::new(self.index.iter().flat_map(|(norm, ids)| {
+            ids.iter()
+                .filter(|id| self.has_programmes(id))
+                .map(|id| (norm.clone(), id.clone()))
+        }))
+    }
+}
+
+/// Most entries of [`unmatched_channels`].
+const UNMATCHED_LIMIT: usize = 300;
+const SUGGESTIONS: usize = 3;
+
+/// The live channels no XMLTV guide covers, the feeds of one channel
+/// together, with guide channels that may be theirs. Those with a good
+/// suggestion come first.
+pub fn unmatched_channels(show_locked: bool) -> Result<UnmatchedChannels> {
+    let resolver = EpgResolver::load(chrono::Utc::now().timestamp())?;
+    let channels = sql::get_live_channels_for_epg(show_locked)?;
+    let live = channels.len();
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, Vec<Channel>> = HashMap::new();
+    let mut unmatched = 0;
+    for channel in channels {
+        if resolver.resolve(&channel).is_some() {
+            continue;
+        }
+        unmatched += 1;
+        // Separators such as "##### SPORT #####" are no channels.
+        if channel.name.trim_start().starts_with(['#', '=', '*', '-']) {
+            continue;
+        }
+        let key = match xmltv::normalize_name(&channel.name) {
+            key if key.is_empty() => channel.name.clone(),
+            key => key,
+        };
+        groups
+            .entry(key.clone())
+            .or_insert_with(|| {
+                order.push(key);
+                Vec::new()
+            })
+            .push(channel);
+    }
+    let suggester = resolver.suggester();
+    let mut entries: Vec<UnmatchedEntry> = order
+        .into_iter()
+        .filter_map(|key| groups.remove(&key))
+        .map(|channels| UnmatchedEntry {
+            label: channels[0].name.clone(),
+            suggestions: suggester
+                .suggest(&channels[0].name, SUGGESTIONS)
+                .into_iter()
+                .map(|id| EpgSuggestion {
+                    name: id.clone(),
+                    id,
+                })
+                .collect(),
+            channels: channels
+                .into_iter()
+                .filter_map(|c| {
+                    Some(UnmatchedChannel {
+                        id: c.id?,
+                        source_id: c.source_id?,
+                        name: c.name,
+                    })
+                })
+                .collect(),
+        })
+        .collect();
+    // Stable: favorites stay in front.
+    entries.sort_by_key(|e| e.suggestions.is_empty());
+    entries.truncate(UNMATCHED_LIMIT);
+    Ok(UnmatchedChannels {
+        live,
+        matched: live - unmatched,
+        entries,
+    })
 }
 
 /// How many live channels of enabled sources the XMLTV guides cover.
@@ -351,8 +438,8 @@ fn quality_rank(name: &str) -> u8 {
     }
 }
 
-/// Other feeds of the same channel in the same source ("HD: beIN Sports 1"
-/// for "SD: beIN Sports 1"), best quality first, for the automatic fallback
+/// Other feeds of the same channel ("HD: beIN Sports 1" for "SD: beIN
+/// Sports 1"), those of the same source first, best quality first, for the automatic fallback
 /// when a live stream fails.
 pub fn alternatives(channel: &Channel, show_locked: bool) -> Result<Vec<Channel>> {
     let Some(source_id) = channel.source_id else {
@@ -366,11 +453,25 @@ pub fn alternatives(channel: &Channel, show_locked: bool) -> Result<Vec<Channel>
         .into_iter()
         .filter(|c| c.id != channel.id && xmltv::normalize_name(&c.name) == key)
         .collect();
-    out.sort_by(|a, b| {
+    let by_quality = |a: &Channel, b: &Channel| {
         quality_rank(&a.name)
             .cmp(&quality_rank(&b.name))
             .then_with(|| a.name.cmp(&b.name))
-    });
+    };
+    out.sort_by(by_quality);
+    // Then the same channel of another provider: helps when this one is down.
+    let country = xmltv::country_prefix(&channel.name);
+    let mut others: Vec<Channel> = sql::get_live_channels_for_epg(show_locked)?
+        .into_iter()
+        .filter(|c| c.source_id != Some(source_id) && xmltv::normalize_name(&c.name) == key)
+        .filter(|c| {
+            // "TR: ATV" is not "AT: ATV".
+            let other = xmltv::country_prefix(&c.name);
+            country.is_none() || other.is_none() || other == country
+        })
+        .collect();
+    others.sort_by(by_quality);
+    out.extend(others);
     Ok(out)
 }
 

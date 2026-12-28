@@ -47,7 +47,7 @@ export class NowPlayingService {
   private inFlight = 0;
   private queue: (() => void)[] = [];
 
-  private xmltvListening = false;
+  private listening = false;
   /** Emits when the EPG data behind the tiles changed (a guide appeared or
    *  was refreshed): tiles that are already shown load their line again. */
   readonly changed = new Subject<void>();
@@ -64,18 +64,22 @@ export class NowPlayingService {
   ) {}
 
   /** Loads whether an XMLTV guide is cached and follows the background
-   *  refreshes of it. Safe to call again. */
+   *  refreshes of it and of the sources. Safe to call again. */
   init() {
     this.loadXmltvState();
-    if (this.xmltvListening) return;
-    this.xmltvListening = true;
-    listen("xmltv-refreshed", () => this.ngZone.run(() => this.xmltvChanged())).catch((e) => {
-      this.xmltvListening = false;
-      console.error(e);
-    });
+    if (this.listening) return;
+    this.listening = true;
+    // Refreshed sources can bring other guide ids and archives as well.
+    for (const event of ["xmltv-refreshed", "sources-auto-refreshed"]) {
+      listen(event, () => this.ngZone.run(() => this.xmltvChanged())).catch((e) => {
+        this.listening = false;
+        console.error(e);
+      });
+    }
   }
 
-  /** The XMLTV guides were refreshed: cached EPG results are stale. */
+  /** The XMLTV guides or the sources were refreshed: cached EPG results are
+   *  stale. */
   xmltvChanged() {
     this.cache.clear();
     this.guideCache.entries.clear();

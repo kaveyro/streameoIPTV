@@ -143,6 +143,9 @@ pub struct Settings {
     /// Minutes before a programme starts that its reminder fires.
     #[serde(default)]
     pub reminder_lead_minutes: Option<u16>,
+    /// Minutes recorded before and after a scheduled programme (0 to 60).
+    pub recording_lead_minutes: Option<u16>,
+    pub recording_trail_minutes: Option<u16>,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize)]
@@ -167,6 +170,10 @@ pub struct Filters {
     /// In the favorites view: a favorites list instead of the favorites.
     #[serde(default)]
     pub favorite_list: Option<i64>,
+    /// In the history view: movies and episodes not watched to the end
+    /// instead of the last watched channels.
+    #[serde(default)]
+    pub continue_watching: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Deserialize, Serialize, Default)]
@@ -297,6 +304,11 @@ pub struct ChannelPreserve {
     /// Place in the user's own favorites order.
     #[serde(default)]
     pub favorite_position: Option<i64>,
+    /// Tell channels sharing a name apart (missing in older backups).
+    #[serde(default)]
+    pub media_type: Option<u8>,
+    #[serde(default)]
+    pub stream_id: Option<u64>,
 }
 
 /// Xtream login found in an M3U link such as `http://host/get.php?username=u&password=p`.
@@ -325,6 +337,35 @@ pub struct XmltvSourceStatus {
 pub struct EpgCoverage {
     pub live: usize,
     pub matched: usize,
+}
+
+/// Live channels without a guide (see `epg::unmatched_channels`).
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct UnmatchedChannels {
+    pub live: usize,
+    pub matched: usize,
+    pub entries: Vec<UnmatchedEntry>,
+}
+
+/// The feeds of one channel without a guide.
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct UnmatchedEntry {
+    pub label: String,
+    pub channels: Vec<UnmatchedChannel>,
+    pub suggestions: Vec<EpgSuggestion>,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct UnmatchedChannel {
+    pub id: i64,
+    pub source_id: i64,
+    pub name: String,
+}
+
+#[derive(Clone, PartialEq, Debug, Serialize)]
+pub struct EpgSuggestion {
+    pub id: String,
+    pub name: String,
 }
 
 /// An XMLTV channel offered when assigning a guide by hand.

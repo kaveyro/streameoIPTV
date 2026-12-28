@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "다운로드 저장 위치를 항상 묻기",
       "ALWAYS_ASK_DESC": "모든 다운로드와 녹화에 대해 파일 대화 상자를 엽니다. 녹화 경로보다 우선합니다.",
       "RESET_DEFAULT": "기본값",
-      "RESET_DEFAULT_TOOLTIP": "녹화를 다시 기본 폴더에 저장합니다"
+      "RESET_DEFAULT_TOOLTIP": "녹화를 다시 기본 폴더에 저장합니다",
+      "LEAD": "녹화 일찍 시작",
+      "LEAD_DESC": "예약 녹화가 프로그램 시작 몇 분 전에 시작됩니다.",
+      "TRAIL": "녹화 늦게 종료",
+      "TRAIL_DESC": "프로그램이 길어질 경우를 대비해 예약 녹화가 종료 몇 분 후에 끝납니다."
     },
     "NETWORK": {
       "RESTREAM_PORT": "재스트리밍 포트",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "데이터베이스 백업",
-      "BACKUP_DESC": "모든 소스, 채널, 즐겨찾기, 설정을 파일로 저장합니다.",
+      "BACKUP_DESC": "모든 소스, 채널, 즐겨찾기, 즐겨찾기 목록, 편성표 지정, 이어보기 위치, 설정을 파일로 저장합니다.",
       "BACKUP_BTN": "백업",
       "RESTORE": "데이터베이스 복원",
       "RESTORE_DESC": "현재의 모든 데이터를 이전에 저장한 백업으로 교체합니다.",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}}은(는) {{count}}개 소스에서 다룹니다. 중복 소스는 새로 고침만 느리게 합니다.",
       "REFRESHING": "새로 고치는 중…",
       "STATUS_LOADING": "불러오는 중…",
-      "REMOVED_UNDO": "XMLTV 소스를 삭제했습니다. 실행 취소하려면 여기를 클릭하세요"
+      "REMOVED_UNDO": "XMLTV 소스를 삭제했습니다. 실행 취소하려면 여기를 클릭하세요",
+      "UNMATCHED": "편성표가 없는 채널",
+      "UNMATCHED_DESC": "이름이 비슷한 편성표를 제안합니다. 한 번 클릭하면 채널의 모든 버전에 지정됩니다.",
+      "UNMATCHED_SHOW": "채널 표시",
+      "UNMATCHED_NONE": "편성표가 없는 채널이 없습니다.",
+      "UNMATCHED_ASSIGN": "{{name}}에 편성표 {{guide}} 지정"
     },
     "PARENTAL": {
       "DESC": "PIN으로 그룹을 보호합니다. 잠긴 그룹과 해당 채널은 홈 화면의 잠금 버튼으로 PIN을 입력할 때까지 숨겨집니다. 카테고리에서 그룹의 컨텍스트 메뉴로 그룹을 잠글 수 있습니다.",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc: 전체 화면 종료",
     "ERROR_RETRY_HINT": "Enter: 다시 시도",
     "ERROR_LAST_HINT": "Backspace: 이전 채널",
-    "RECORDING_SOURCE_BUSY": "녹화 “{{title}}”이(가) 시작되어 연결이 필요합니다 – 이 채널이 중단될 수 있습니다."
+    "RECORDING_SOURCE_BUSY": "녹화 “{{title}}”이(가) 시작되어 연결이 필요합니다 – 이 채널이 중단될 수 있습니다.",
+    "RECONNECTING": "다시 연결 중…",
+    "BACK_TO_LIVE": "라이브로 돌아가기 (End)",
+    "SLEEP_TIMER": "취침 타이머 (T)",
+    "SLEEP_SET": "취침 타이머: {{minutes}}분",
+    "SLEEP_OFF": "취침 타이머 꺼짐",
+    "SLEEP_SOON": "1분 후 재생이 중지됩니다 – T: 15분 연장"
   },
   "GUIDE": {
     "CHANNEL": "채널",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "{{name}} 편성 정보 다시 불러오기",
     "PROGRAMME_LABEL": "{{channel}}: {{title}}, {{time}}",
     "STATE_RECORDING_SCHEDULED": "녹화 예약됨",
-    "STATE_REMINDER_SET": "알림 설정됨"
+    "STATE_REMINDER_SET": "알림 설정됨",
+    "CHANNELS_LABEL": "편성표에 표시할 채널",
+    "ALL_CHANNELS": "모든 채널"
   },
   "PARENTAL": {
     "CONFIRM": "확인",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "녹화 또는 다운로드 {count}개가 진행 중이거나 곧 시작됩니다. 종료하면 중지되며, 아직 방송 중인 프로그램은 다음 실행 시 이어서 녹화됩니다.",
     "QUIT_CONFIRM": "종료",
     "QUIT_CANCEL": "취소",
-    "REMINDER_SOON_BODY": "{minutes}분 후 {channel}에서 시작"
+    "REMINDER_SOON_BODY": "{minutes}분 후 {channel}에서 시작",
+    "RECORDING_MISSED": "녹화를 놓쳤습니다: {title}",
+    "RECORDING_INCOMPLETE": "녹화가 불완전합니다: {title}"
   }
 }

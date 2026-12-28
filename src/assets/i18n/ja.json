@@ -273,7 +273,11 @@
       "ALWAYS_ASK": "ダウンロードの保存先を常に確認",
       "ALWAYS_ASK_DESC": "ダウンロードと録画のたびにファイルダイアログを開きます。録画パスより優先されます。",
       "RESET_DEFAULT": "既定",
-      "RESET_DEFAULT_TOOLTIP": "録画を既定のフォルダーに保存し直します"
+      "RESET_DEFAULT_TOOLTIP": "録画を既定のフォルダーに保存し直します",
+      "LEAD": "録画を早めに開始",
+      "LEAD_DESC": "予約録画を番組開始の何分前に始めるか。",
+      "TRAIL": "録画を遅めに終了",
+      "TRAIL_DESC": "番組の延長に備えて、予約録画を番組終了の何分後に終えるか。"
     },
     "NETWORK": {
       "RESTREAM_PORT": "再ストリーミングポート",
@@ -286,7 +290,7 @@
     },
     "DATA": {
       "BACKUP": "データベースをバックアップ",
-      "BACKUP_DESC": "すべてのソース、チャンネル、お気に入り、設定をファイルに保存します。",
+      "BACKUP_DESC": "すべてのソース、チャンネル、お気に入り、お気に入りリスト、番組表の割り当て、再開位置、設定をファイルに保存します。",
       "BACKUP_BTN": "バックアップ",
       "RESTORE": "データベースを復元",
       "RESTORE_DESC": "現在のすべてのデータを、以前に保存したバックアップで置き換えます。",
@@ -350,7 +354,12 @@
       "DUPLICATE_COUNTRY": "{{country}} は {{count}} 件のソースでカバーされています。重複したソースは更新を遅くするだけです。",
       "REFRESHING": "更新中…",
       "STATUS_LOADING": "読み込み中…",
-      "REMOVED_UNDO": "XMLTV ソースを削除しました。元に戻すにはここをクリック"
+      "REMOVED_UNDO": "XMLTV ソースを削除しました。元に戻すにはここをクリック",
+      "UNMATCHED": "番組表のないチャンネル",
+      "UNMATCHED_DESC": "名前の似た番組表を提案します。1 回のクリックで、チャンネルのすべてのバリエーションに割り当てます。",
+      "UNMATCHED_SHOW": "チャンネルを表示",
+      "UNMATCHED_NONE": "番組表のないチャンネルはありません。",
+      "UNMATCHED_ASSIGN": "{{name}} に番組表 {{guide}} を割り当てる"
     },
     "PARENTAL": {
       "DESC": "PINでグループを保護します。ロックされたグループとそのチャンネルは、ホーム画面の鍵ボタンでPINを入力するまで表示されません。グループは「カテゴリ」のコンテキストメニューからロックできます。",
@@ -789,7 +798,13 @@
     "FULLSCREEN_HINT": "Esc：全画面表示を終了",
     "ERROR_RETRY_HINT": "Enter：再試行",
     "ERROR_LAST_HINT": "Backspace：前のチャンネル",
-    "RECORDING_SOURCE_BUSY": "録画「{{title}}」が始まり、接続を使用します – このチャンネルは停止する場合があります。"
+    "RECORDING_SOURCE_BUSY": "録画「{{title}}」が始まり、接続を使用します – このチャンネルは停止する場合があります。",
+    "RECONNECTING": "再接続中…",
+    "BACK_TO_LIVE": "ライブに戻る (End)",
+    "SLEEP_TIMER": "スリープタイマー (T)",
+    "SLEEP_SET": "スリープタイマー：{{minutes}} 分",
+    "SLEEP_OFF": "スリープタイマー：オフ",
+    "SLEEP_SOON": "あと 1 分で再生を停止します – T：15 分延長"
   },
   "GUIDE": {
     "CHANNEL": "チャンネル",
@@ -831,7 +846,9 @@
     "EPG_RETRY_ARIA": "{{name}} の番組データを再読み込み",
     "PROGRAMME_LABEL": "{{channel}}：{{title}}、{{time}}",
     "STATE_RECORDING_SCHEDULED": "録画予約済み",
-    "STATE_REMINDER_SET": "リマインダー設定済み"
+    "STATE_REMINDER_SET": "リマインダー設定済み",
+    "CHANNELS_LABEL": "番組表に表示するチャンネル",
+    "ALL_CHANNELS": "すべてのチャンネル"
   },
   "PARENTAL": {
     "CONFIRM": "OK",
@@ -945,6 +962,8 @@
     "QUIT_BODY": "{count} 件の録画またはダウンロードが実行中か、まもなく始まります。終了すると停止します。放送中の番組は次回起動時に録画を再開します。",
     "QUIT_CONFIRM": "終了",
     "QUIT_CANCEL": "キャンセル",
-    "REMINDER_SOON_BODY": "{minutes} 分後に {channel} で開始"
+    "REMINDER_SOON_BODY": "{minutes} 分後に {channel} で開始",
+    "RECORDING_MISSED": "録画できませんでした：{title}",
+    "RECORDING_INCOMPLETE": "録画が不完全です：{title}"
   }
 }

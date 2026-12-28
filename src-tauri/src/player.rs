@@ -103,6 +103,45 @@ const VOD_SESSIONS_KEPT: usize = 4;
 /// The reply names the session, so it is saved for the right movie even when
 /// the player has moved on meanwhile.
 const PROGRESS_REQUEST_BASE: u64 = 1 << 32;
+/// Request ids of [`live_seek_request`], one per direction.
+const LIVE_BACK_REQUEST: u64 = 2;
+const LIVE_FORWARD_REQUEST: u64 = 3;
+const LIVE_EDGE_REQUEST: u64 = 4;
+/// How far a step goes in live TV (seconds).
+const LIVE_STEP_SECS: f64 = 30.0;
+/// "Live" is this far from the end of what is loaded: closer, and the picture
+/// stops to load right away.
+const LIVE_EDGE_SECS: f64 = 3.0;
+/// How much of a running live stream stays in memory to go back in: roughly
+/// five minutes of a good HD feed.
+const LIVE_REWIND_BYTES: u64 = 300 * 1024 * 1024;
+/// mpv's own default, for everything that can be loaded again.
+const DEFAULT_REWIND_BYTES: u64 = 50 * 1024 * 1024;
+
+/// A live stream without a picture for this long has failed, even when the
+/// connection is still open and mpv reports nothing.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+const STALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+/// Goes up with everything that ends a stall, so the timer of one that is
+/// over does nothing.
+static STALL_SEQ: AtomicU64 = AtomicU64::new(0);
+/// Whether live TV plays.
+static PLAYING_LIVE: AtomicBool = AtomicBool::new(false);
+
+/// What a channel must not take over from the one before: each with the value
+/// to start with. An option the user set in the mpv parameters stays.
+const PER_CHANNEL_PROPS: [(&str, &str); 9] = [
+    ("pause", "no"),
+    ("speed", "1"),
+    ("aid", "auto"),
+    ("sid", "auto"),
+    ("audio-delay", "0"),
+    ("sub-delay", "0"),
+    ("video-aspect-override", "no"),
+    ("panscan", "0"),
+    ("video-zoom", "0"),
+];
+
 /// Playlist index, position and length in one reply ("" when unavailable).
 const PROGRESS_QUERY: &str = "${=playlist-pos}|${=time-pos:}|${=duration:}";
 /// How often the progress is saved while a movie plays, so a crash or a
@@ -180,7 +219,7 @@ static INIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Enter confirms a typed number (mpv would skip in the playlist). Up/Down
 /// depend on what plays, see [`arrow_keybinds`].
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
-const APP_KEYS: [(&str, &str); 28] = [
+const APP_KEYS: [(&str, &str); 29] = [
     ("PGDWN", "next"),
     ("PGUP", "prev"),
     ("ENTER", "commit"),
@@ -189,6 +228,7 @@ const APP_KEYS: [(&str, &str); 28] = [
     ("BS", "last"),
     ("i", "info"),
     ("HOME", "restart"),
+    ("t", "sleep"),
     ("0", "digit-0"),
     ("1", "digit-1"),
     ("2", "digit-2"),
@@ -328,6 +368,7 @@ pub async fn init(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Result<(
             })?;
 
         PLAYER_MPV_PID.store(mpv.id().unwrap_or(0), Ordering::SeqCst);
+        crate::children::guard_tokio(&mpv);
 
         let (ipc_tx, ipc_rx) = tokio::sync::mpsc::unbounded_channel::<Value>();
         tokio::spawn(run_ipc(app.clone(), PIPE_NAME.clone(), ipc_rx));
@@ -370,7 +411,7 @@ pub async fn init(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Result<(
         for cmd in session_audio_commands() {
             let _ = ipc_tx.send(cmd);
         }
-        for (offset, prop) in [(3, "volume"), (4, "mute")] {
+        for (offset, prop) in [(3, "volume"), (4, "mute"), (5, "playlist-pos")] {
             let _ = ipc_tx.send(json!({
                 "command": ["observe_property", STREAM_INFO_PROPS.len() + offset, prop]
             }));
@@ -450,10 +491,16 @@ pub async fn play(
     let headers = crate::sql::get_channel_headers_by_id(channel.id.context("no channel id")?)?;
     let settings = crate::settings::get_settings()?;
     let start = resume_position(&channel);
+    ensure_series_loaded(&channel).await;
     let commands = build_play_commands(&channel, &source, headers, &settings, start)?;
     // The progress of what is left, before the session changes.
     query_progress(&tx);
     begin_vod_session(&channel);
+    end_stall();
+    PLAYING_LIVE.store(
+        channel.media_type == crate::media_type::LIVESTREAM,
+        Ordering::SeqCst,
+    );
     for cmd in commands {
         let _ = tx.send(cmd);
     }
@@ -461,6 +508,25 @@ pub async fn play(
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     crate::tray::set_now_playing(&app, Some(&channel.name));
     Ok(start)
+}
+
+/// An episode started from the history or the favorites may be the only one
+/// known of its series (a refresh drops the others until the series is
+/// opened). Loads them, so the next one follows. Best effort, and not for
+/// long: the episode itself is ready to play.
+async fn ensure_series_loaded(episode: &Channel) {
+    if episode.episode_num.is_none() {
+        return;
+    }
+    let Ok(Some(series)) = crate::sql::get_series_of(episode) else {
+        return;
+    };
+    let load = crate::xtream::get_episodes(series);
+    match tokio::time::timeout(std::time::Duration::from_secs(4), load).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => crate::log::log(format!("{:?}", e.context("loading the next episodes"))),
+        Err(_) => crate::log::log("loading the next episodes took too long".to_string()),
+    }
 }
 
 /// Where a movie or episode was left, if it is to be resumed.
@@ -519,6 +585,103 @@ fn begin_vod_session(channel: &Channel) {
         sessions.drain(..excess);
     }
     CURRENT_VOD.store(id, Ordering::SeqCst);
+}
+
+/// The player moved on to the episode at `index` of its playlist: gives it
+/// its own title and tells the frontend.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn episode_started(app: &AppHandle, index: usize) {
+    let id = CURRENT_VOD.load(Ordering::SeqCst);
+    let Some((source_id, url)) = VOD_SESSIONS.lock().ok().and_then(|sessions| {
+        let session = sessions.iter().find(|s| s.id == id)?;
+        Some((session.source_id, session.urls.get(index)?.clone()))
+    }) else {
+        return;
+    };
+    let app = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let episode = match crate::sql::get_vod_by_url(source_id, &url) {
+            Ok(Some(episode)) => episode,
+            Ok(None) => return,
+            Err(e) => return crate::log::log(format!("{e:?}")),
+        };
+        // Another channel was started meanwhile.
+        if CURRENT_VOD.load(Ordering::SeqCst) != id {
+            return;
+        }
+        send_sync(set_prop("force-media-title", json!(episode.name)));
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        crate::tray::set_now_playing(&app, Some(&episode.name));
+        if let Some(id) = episode.id
+            && let Err(e) = crate::sql::add_last_watched(id)
+        {
+            crate::log::log(format!("{e:?}"));
+        }
+        #[cfg(target_os = "windows")]
+        let _ = app.emit("player-episode", episode);
+        #[cfg(not(target_os = "windows"))]
+        let _ = &app;
+    });
+}
+
+/// A picture is there again, or nobody waits for one any more.
+fn end_stall() {
+    STALL_SEQ.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Live TV is waiting for data: reports an error when it goes on for too
+/// long. mpv says nothing as long as the connection stays open.
+#[cfg(target_os = "windows")]
+fn begin_stall(app: &AppHandle) {
+    let seq = STALL_SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    if !PLAYING_LIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(STALL_TIMEOUT).await;
+        if STALL_SEQ.load(Ordering::SeqCst) == seq {
+            crate::log::log("player: the live stream stopped delivering".to_string());
+            let _ = app.emit("player-error", "the stream stopped delivering");
+        }
+    });
+}
+
+/// Asks mpv what is loaded of the live stream; the reply moves within it
+/// ([`live_seek_target`]). A plain `seek` past that would make mpv ask the
+/// provider for another position, which live streams do not have: the picture
+/// would hang.
+fn live_seek_request(request_id: u64) -> Value {
+    json!({
+        "command": ["get_property", "demuxer-cache-state"],
+        "request_id": request_id,
+    })
+}
+
+/// Where to go from a `demuxer-cache-state` reply and how far behind live
+/// that is (seconds); None when there is nothing to go to.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn live_seek_target(request_id: u64, state: &Value) -> Option<(f64, f64)> {
+    let position = state.get("reader-pts")?.as_f64()?;
+    let (start, end) = state
+        .get("seekable-ranges")?
+        .as_array()?
+        .iter()
+        .filter_map(|r| Some((r.get("start")?.as_f64()?, r.get("end")?.as_f64()?)))
+        .find(|(start, end)| (*start..=*end).contains(&position))?;
+    let edge = end - LIVE_EDGE_SECS;
+    let target = match request_id {
+        LIVE_BACK_REQUEST => (position - LIVE_STEP_SECS).max(start + 0.5),
+        LIVE_FORWARD_REQUEST => (position + LIVE_STEP_SECS).min(edge),
+        LIVE_EDGE_REQUEST => edge,
+        _ => return None,
+    };
+    let possible = if request_id == LIVE_BACK_REQUEST {
+        target < position
+    } else {
+        target > position
+    };
+    possible.then_some((target, (edge - target).max(0.0)))
 }
 
 /// Asks mpv where the current movie is; the reply is saved by the IPC reader
@@ -796,6 +959,9 @@ fn player_command(command: &str) -> Option<Value> {
         "volume_down" => json!({ "command": ["add", "volume", -5] }),
         "seek_forward" => json!({ "command": ["seek", 60] }),
         "seek_back" => json!({ "command": ["seek", -60] }),
+        "live_back" => live_seek_request(LIVE_BACK_REQUEST),
+        "live_forward" => live_seek_request(LIVE_FORWARD_REQUEST),
+        "live_edge" => live_seek_request(LIVE_EDGE_REQUEST),
         _ => return None,
     })
 }
@@ -860,6 +1026,8 @@ pub async fn stop(state: State<'_, Mutex<AppState>>) -> Result<()> {
     if let Some(tx) = state.lock().await.player_ipc_tx.clone() {
         query_progress(&tx);
         CURRENT_VOD.store(0, Ordering::SeqCst);
+        PLAYING_LIVE.store(false, Ordering::SeqCst);
+        end_stall();
         BANNER_SEQ.fetch_add(1, Ordering::SeqCst);
         hide_banner(&tx);
         let _ = tx.send(status_overlay(None));
@@ -1133,6 +1301,8 @@ pub async fn destroy(app: AppHandle, state: State<'_, Mutex<AppState>>) -> Resul
         }
     }
     CURRENT_VOD.store(0, Ordering::SeqCst);
+    PLAYING_LIVE.store(false, Ordering::SeqCst);
+    end_stall();
     PAUSED.store(false, Ordering::SeqCst);
     PAUSED_BY_HIDE.store(false, Ordering::SeqCst);
     CURRENT_SOURCE.store(-1, Ordering::SeqCst);
@@ -1180,6 +1350,16 @@ fn build_play_commands(
     // provider then refuses it and the player stays black.
     cmds.push(json!({ "command": ["stop"] }));
 
+    // The last channel paused, sped up or on its second audio track says
+    // nothing about this one. (The episodes queued below do take over what
+    // the user chose for the first.)
+    let own_params = settings.mpv_params.as_deref().unwrap_or_default();
+    for (prop, value) in PER_CHANNEL_PROPS {
+        if !sets_option(own_params, prop) {
+            cmds.push(set_prop(prop, json!(value)));
+        }
+    }
+
     cmds.push(set_prop("force-media-title", json!(channel.name)));
 
     let mut header_fields: Vec<String> = Vec::new();
@@ -1218,6 +1398,14 @@ fn build_play_commands(
 
     let is_live = channel.media_type == crate::media_type::LIVESTREAM;
     cmds.extend(arrow_keybinds(is_live));
+    if !sets_option(own_params, "demuxer-max-back-bytes") {
+        let bytes = if is_live {
+            LIVE_REWIND_BYTES
+        } else {
+            DEFAULT_REWIND_BYTES
+        };
+        cmds.push(set_prop("demuxer-max-back-bytes", json!(bytes)));
+    }
     cmds.push(set_prop(
         "loop-playlist",
         json!(if is_live { "inf" } else { "no" }),
@@ -1256,21 +1444,40 @@ fn build_play_commands(
     Ok(cmds)
 }
 
-/// Up/Down switch channels on live TV, like in the app; in a movie, an
-/// episode or a recording they keep seeking a minute, as mpv does.
-fn arrow_keybinds(is_live: bool) -> [Value; 2] {
-    let (up, down) = if is_live {
-        (
-            "script-message streameo-key prev",
-            "script-message streameo-key next",
-        )
+/// Whether the user's mpv parameters set this option.
+fn sets_option(params: &str, name: &str) -> bool {
+    params.split_whitespace().any(|param| {
+        let param = param.trim_matches(['"', '\'']).trim_start_matches('-');
+        let param = param.split('=').next().unwrap_or(param);
+        param == name || param.strip_prefix("no-") == Some(name)
+    })
+}
+
+/// On live TV Up/Down switch channels, like in the app, and Left/Right/End
+/// move within what is loaded; in a movie, an episode or a recording they
+/// keep seeking, as mpv does.
+fn arrow_keybinds(is_live: bool) -> Vec<Value> {
+    let binds = if is_live {
+        [
+            ("UP", "script-message streameo-key prev"),
+            ("DOWN", "script-message streameo-key next"),
+            ("LEFT", "script-message streameo-live live_back"),
+            ("RIGHT", "script-message streameo-live live_forward"),
+            ("END", "script-message streameo-live live_edge"),
+        ]
     } else {
-        ("seek 60", "seek -60")
+        [
+            ("UP", "seek 60"),
+            ("DOWN", "seek -60"),
+            ("LEFT", "seek -5"),
+            ("RIGHT", "seek 5"),
+            ("END", "ignore"),
+        ]
     };
-    [
-        json!({ "command": ["keybind", "UP", up] }),
-        json!({ "command": ["keybind", "DOWN", down] }),
-    ]
+    binds
+        .iter()
+        .map(|(key, action)| json!({ "command": ["keybind", key, action] }))
+        .collect()
 }
 
 /// What a `paused-for-cache` change means for the status over the video.
@@ -1306,11 +1513,12 @@ async fn run_ipc(
     pipe: String,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Value>,
 ) {
+    let pid = PLAYER_MPV_PID.load(Ordering::SeqCst);
     let client = match connect_pipe(&pipe).await {
         Ok(c) => c,
         Err(e) => {
             crate::log::log(format!("mpv IPC connect failed: {e:?}"));
-            handle_player_lost(&app).await;
+            handle_player_lost(&app, pid).await;
             return;
         }
     };
@@ -1327,6 +1535,8 @@ async fn run_ipc(
         let mut info = StreamInfo::default();
         let mut buffering = false;
         let mut info_sent = std::time::Instant::now();
+        // Place in the playlist of episodes, None while nothing is loaded.
+        let mut playlist_pos: Option<u64> = None;
         while let Ok(Some(line)) = lines.next_line().await {
             let Ok(v) = serde_json::from_str::<Value>(&line) else {
                 continue;
@@ -1346,6 +1556,11 @@ async fn run_ipc(
                             if APP_KEYS.iter().any(|(_, a)| a == action) =>
                         {
                             let _ = reader_app.emit("player-key", action.to_string());
+                        }
+                        ["streameo-live", command, ..] => {
+                            if let Some(cmd) = player_command(command) {
+                                send_sync(cmd);
+                            }
                         }
                         ["streameo-drag", ..] => begin_drag(&reader_app),
                         _ => {}
@@ -1377,7 +1592,23 @@ async fn run_ipc(
                 {
                     let value = v.get("data").and_then(Value::as_bool);
                     if let Some(status) = cache_status(&mut buffering, value) {
+                        if status == "buffering" {
+                            begin_stall(&reader_app);
+                        } else {
+                            end_stall();
+                        }
                         let _ = reader_app.emit("player-status", status);
+                    }
+                }
+                Some("property-change")
+                    if v.get("name").and_then(Value::as_str) == Some("playlist-pos") =>
+                {
+                    // -1 (no number here) while nothing is loaded.
+                    let pos = v.get("data").and_then(Value::as_u64);
+                    let moved = playlist_pos.is_some() && pos != playlist_pos;
+                    playlist_pos = pos;
+                    if moved && let Some(pos) = pos {
+                        episode_started(&reader_app, pos as usize);
                     }
                 }
                 Some("property-change") => {
@@ -1392,9 +1623,11 @@ async fn run_ipc(
                 // Connecting to a stream, and the first picture of it: the
                 // frontend shows "Connecting…" when that takes a while.
                 Some("start-file") => {
+                    begin_stall(&reader_app);
                     let _ = reader_app.emit("player-status", "connecting");
                 }
                 Some("playback-restart") => {
+                    end_stall();
                     let _ = reader_app.emit("player-status", "playing");
                 }
                 // mpv could not open or keep reading the stream. The other
@@ -1404,8 +1637,22 @@ async fn run_ipc(
                         .get("file_error")
                         .and_then(Value::as_str)
                         .unwrap_or("mpv could not play this channel");
+                    end_stall();
                     crate::log::log(format!("player: playback failed: {message}"));
                     let _ = reader_app.emit("player-error", message.to_string());
+                }
+                None if v
+                    .get("request_id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| (LIVE_BACK_REQUEST..=LIVE_EDGE_REQUEST).contains(&id)) =>
+                {
+                    let id = v.get("request_id").and_then(Value::as_u64).unwrap_or(0);
+                    if let Some((target, behind)) =
+                        v.get("data").and_then(|d| live_seek_target(id, d))
+                    {
+                        send_sync(json!({ "command": ["seek", target, "absolute"] }));
+                        let _ = reader_app.emit("player-live-behind", behind.round());
+                    }
                 }
                 // No event field: a reply to one of our commands. Only the
                 // loadfile reply is surfaced - a property an mpv build happens
@@ -1436,6 +1683,8 @@ async fn run_ipc(
                 _ => {}
             }
         }
+        // mpv ended. Noticed here at once, not only with the next command.
+        handle_player_lost(&reader_app, pid).await;
     });
     let mut lost = false;
     while let Some(cmd) = rx.recv().await {
@@ -1453,14 +1702,23 @@ async fn run_ipc(
     // A closed receiver means destroy() dropped the sender: an intentional
     // shutdown, not a lost player.
     if lost {
-        handle_player_lost(&app).await;
+        handle_player_lost(&app, pid).await;
     }
 }
 
 /// The pipe to mpv is gone: tear the player down and tell the frontend, so the
 /// next channel click rebuilds it instead of sending commands into the void.
 #[cfg(target_os = "windows")]
-async fn handle_player_lost(app: &AppHandle) {
+async fn handle_player_lost(app: &AppHandle, pid: u32) {
+    // destroy() clears the id first: then mpv ended on purpose. The other
+    // half of the pipe may have reported it already, too.
+    if pid == 0
+        || PLAYER_MPV_PID
+            .compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+    {
+        return;
+    }
     let state = app.state::<Mutex<AppState>>();
     let _ = destroy(app.clone(), state).await;
     let _ = app.emit("player-crashed", ());
@@ -2128,5 +2386,54 @@ mod test_player {
                 .count()
                 == 1
         );
+    }
+
+    #[test]
+    fn test_nothing_leaks_into_the_next_channel() {
+        let mut channel = channel();
+        channel.media_type = crate::media_type::LIVESTREAM;
+        let cmds = build_play_commands(&channel, &None, None, &Settings::default(), None).unwrap();
+        assert_eq!(prop_of(&cmds, "pause"), Some(json!("no")));
+        assert_eq!(prop_of(&cmds, "speed"), Some(json!("1")));
+        assert_eq!(prop_of(&cmds, "aid"), Some(json!("auto")));
+        // What the user set for every channel stays.
+        let settings = Settings {
+            mpv_params: Some("--speed=1.25 --no-sid".into()),
+            ..Default::default()
+        };
+        let cmds = build_play_commands(&channel, &None, None, &settings, None).unwrap();
+        assert_eq!(prop_of(&cmds, "speed"), None);
+        assert_eq!(prop_of(&cmds, "sid"), None);
+        assert_eq!(prop_of(&cmds, "aid"), Some(json!("auto")));
+    }
+
+    #[test]
+    fn test_live_seek_stays_within_what_is_loaded() {
+        let state = |pts: f64| {
+            json!({
+                "reader-pts": pts,
+                "seekable-ranges": [{ "start": 1.0, "end": 9.0 }, { "start": 100.0, "end": 200.0 }],
+            })
+        };
+        let target = |id, pts| live_seek_target(id, &state(pts)).map(|(target, _)| target);
+        let back = |pts| target(LIVE_BACK_REQUEST, pts);
+        let forward = |pts| target(LIVE_FORWARD_REQUEST, pts);
+        assert_eq!(back(180.0), Some(150.0));
+        assert_eq!(back(110.0), Some(100.5));
+        assert_eq!(back(100.2), None);
+        assert_eq!(forward(120.0), Some(150.0));
+        assert_eq!(forward(190.0), Some(197.0));
+        assert_eq!(forward(199.0), None);
+        assert_eq!(
+            live_seek_target(LIVE_EDGE_REQUEST, &state(120.0)),
+            Some((197.0, 0.0))
+        );
+        assert_eq!(
+            live_seek_target(LIVE_BACK_REQUEST, &state(180.0)),
+            Some((150.0, 47.0))
+        );
+        // Between the ranges, or caching is off.
+        assert_eq!(back(50.0), None);
+        assert_eq!(live_seek_target(LIVE_BACK_REQUEST, &json!({})), None);
     }
 }

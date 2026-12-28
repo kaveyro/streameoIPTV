@@ -25,11 +25,6 @@
   min-width: 12rem;
 }
 
-.guide-group {
-  color: var(--text-secondary);
-  font-weight: 400;
-}
-
 /* Own scroll container: the channel column sticks at inline-start and the
    time header at the top. The padding keeps focused cells out from under
    them when scrollIntoView() brings them into view. */

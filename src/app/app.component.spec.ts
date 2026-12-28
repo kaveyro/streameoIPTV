@@ -1,4 +1,4 @@
-import { NO_ERRORS_SCHEMA } from "@angular/core";
+import { NO_ERRORS_SCHEMA, NgZone } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
 import { AppComponent } from "./app.component";
 import { ThemeService } from "./theme.service";
@@ -149,5 +149,51 @@ describe("AppComponent", () => {
     // Scrolling without Ctrl does not zoom.
     wheel(-300, false);
     expect(zoom.value).toBe(100);
+    fixture.destroy();
+    wheel(-100);
+    expect(zoom.value).toBe(100);
+  });
+
+  it("enters the Angular zone for a zoom step only, not for every wheel tick", async () => {
+    await create({ zoom: 100 });
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await settle();
+    const zone = TestBed.inject(NgZone);
+    let entered = 0;
+    const subscription = zone.onUnstable.subscribe(() => entered++);
+    const inZone: boolean[] = [];
+    spyOn(TestBed.inject(ZoomService), "step").and.callFake(() => {
+      return inZone.push(NgZone.isInAngularZone());
+    });
+    const wheel = (deltaY: number, ctrlKey: boolean) =>
+      document.dispatchEvent(new WheelEvent("wheel", { deltaY, ctrlKey }));
+    for (let i = 0; i < 5; i++) wheel(100, false);
+    wheel(40, true);
+    expect(entered).toBe(0);
+    wheel(-200, true);
+    expect(entered).toBe(1);
+    expect(inZone).toEqual([true]);
+    subscription.unsubscribe();
+  });
+
+  it("keeps the context menu in text fields only", async () => {
+    await create();
+    TestBed.createComponent(AppComponent).detectChanges();
+    const prevented = (html: string) => {
+      const host = document.createElement("div");
+      host.innerHTML = html;
+      document.body.appendChild(host);
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      host.firstElementChild!.dispatchEvent(event);
+      host.remove();
+      return event.defaultPrevented;
+    };
+    expect(prevented("<div></div>")).toBeTrue();
+    expect(prevented('<input type="checkbox">')).toBeTrue();
+    expect(prevented("<input>")).toBeFalse();
+    expect(prevented('<input type="url">')).toBeFalse();
+    expect(prevented("<textarea></textarea>")).toBeFalse();
+    expect(prevented('<p contenteditable="true"></p>')).toBeFalse();
   });
 });

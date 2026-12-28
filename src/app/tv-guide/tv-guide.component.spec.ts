@@ -1,7 +1,11 @@
 import { ComponentFixture, TestBed } from "@angular/core/testing";
 
 import { TvGuideComponent } from "./tv-guide.component";
-import { GuideEpgCache } from "./guide-epg-cache";
+import { GUIDE_EPG_TTL_MS, GuideEpgCache } from "./guide-epg-cache";
+import { GUIDE_SCOPE, GuideScope } from "./guide-scope";
+import { NowPlayingService } from "../now-playing.service";
+import { ViewMode } from "../models/viewMode";
+import { SortType } from "../models/sortType";
 import { MemoryService } from "../memory.service";
 import { PlaybackService } from "../playback.service";
 import { ConfirmService } from "../confirm.service";
@@ -13,6 +17,7 @@ import { ProgrammeHit } from "../models/epgExtras";
 import { EpgAlert } from "../models/epgAlert";
 import { TranslateService } from "@ngx-translate/core";
 import { firstValueFrom } from "rxjs";
+import { emit } from "@tauri-apps/api/event";
 import {
   IpcCall,
   TEST_IMPORTS,
@@ -56,6 +61,7 @@ describe("TvGuideComponent", () => {
   async function create(
     handlers: Record<string, unknown> = {},
     group?: { id: number; name: string },
+    scope?: GuideScope,
   ) {
     calls = mockTauri({
       search: channels,
@@ -72,13 +78,20 @@ describe("TvGuideComponent", () => {
     fixture = TestBed.createComponent(TvGuideComponent);
     component = fixture.componentInstance;
     component.group = group;
+    component.scope = scope;
     element = fixture.nativeElement;
     fixture.detectChanges();
     await settle();
     fixture.detectChanges();
   }
 
-  afterEach(() => resetTauri());
+  afterEach(() => {
+    resetTauri();
+    localStorage.removeItem(GUIDE_SCOPE);
+  });
+
+  const lastSearch = () => callsOf(calls, "search").pop()!.args["filters"] as Filters;
+  const picker = () => element.querySelector(".guide-scope") as HTMLSelectElement;
 
   /// Local midnight `days` from today, in seconds.
   const midnight = (days: number) => {
@@ -139,7 +152,161 @@ describe("TvGuideComponent", () => {
     await create({}, { id: 42, name: "Sports" });
     const filters = callsOf(calls, "search")[0].args["filters"] as Filters;
     expect(filters.group_id).toBe(42);
-    expect(element.querySelector(".guide-group")?.textContent).toContain("Sports");
+    expect(picker().selectedOptions[0].textContent).toContain("Sports");
+  });
+
+  describe("channel picker", () => {
+    const lists = [{ id: 3, name: "Evening", position: 0, count: 2 }];
+
+    it("shows the favorites it was opened from, in the library's order", async () => {
+      localStorage.setItem(GUIDE_SCOPE, "all");
+      const search = { search: channels, get_favorite_lists: lists };
+      await create(search, undefined, "list:3");
+      expect(lastSearch().view_type).toBe(ViewMode.Favorites);
+      expect(lastSearch().favorite_list).toBe(3);
+      expect(picker().selectedOptions[0].textContent).toContain("Evening");
+      TestBed.inject(MemoryService).Sort.next([SortType.custom, false]);
+      component.pickScope("favorites");
+      await settle();
+      expect(lastSearch().view_type).toBe(ViewMode.Favorites);
+      expect(lastSearch().favorite_list).toBeUndefined();
+      expect(lastSearch().sort).toBe(SortType.custom);
+      expect(lastSearch().page).toBe(1);
+    });
+
+    it("lists other channels when picked and remembers it for the next time", async () => {
+      await create({ get_favorite_lists: lists }, { id: 42, name: "Sports" });
+      expect(Array.from(picker().options).map((o) => o.value)).toEqual([
+        "all",
+        "favorites",
+        "list:3",
+        "group",
+      ]);
+      let emitted: GuideScope | undefined;
+      component.scopeChange.subscribe((scope) => (emitted = scope));
+      picker().value = "favorites";
+      picker().dispatchEvent(new Event("change"));
+      await settle();
+      expect(emitted).toBe("favorites");
+      expect(lastSearch().view_type).toBe(ViewMode.Favorites);
+      expect(lastSearch().group_id).toBeUndefined();
+      resetTauri();
+      await create();
+      expect(component.scope).toBe("favorites");
+      expect(lastSearch().view_type).toBe(ViewMode.Favorites);
+      // A category it is opened with wins, and is not remembered.
+      resetTauri();
+      await create({}, { id: 42, name: "Sports" });
+      expect(lastSearch().group_id).toBe(42);
+      expect(localStorage.getItem(GUIDE_SCOPE)).toBe("favorites");
+    });
+
+    it("falls back to the favorites when the list is gone", async () => {
+      localStorage.setItem(GUIDE_SCOPE, "list:9");
+      await create({ get_favorite_lists: lists });
+      expect(component.scope).toBe("favorites");
+      expect(lastSearch().favorite_list).toBeUndefined();
+    });
+
+    it("does not mix the lists when loading the picked one fails", async () => {
+      let fail = false;
+      await create({
+        search: () => {
+          if (fail) throw "offline";
+          return channels;
+        },
+      });
+      fail = true;
+      component.pickScope("favorites");
+      await settle();
+      expect(component.rows.length).toBe(0);
+      fail = false;
+      component.loadMore(true);
+      await settle();
+      expect(lastSearch().page).toBe(1);
+      expect(component.rows.length).toBe(2);
+    });
+  });
+
+  describe("guide data that got old", () => {
+    it("fetches the rows on screen again after two hours, keeping them shown", async () => {
+      let title = "First";
+      await create({ get_epg: () => [programme(title, now - 600, now + 1200)] });
+      const row = component.rows[0];
+      component.request(row);
+      await settle();
+      row.visible = true;
+      const fetched = callsOf(calls, "get_epg").length;
+      component["tick"]();
+      expect(callsOf(calls, "get_epg").length).toBe(fetched);
+
+      const entry = TestBed.inject(GuideEpgCache).entries.get(1)!;
+      entry.fetchedAt -= GUIDE_EPG_TTL_MS;
+      title = "Second";
+      component["tick"]();
+      expect(row.state).toBe("done");
+      expect(row.blocks[0].epg.title).toBe("First");
+      await settle();
+      expect(row.blocks[0].epg.title).toBe("Second");
+      expect(row.refreshing).toBeFalse();
+    });
+
+    it("fetches them again when the sources or the XMLTV guides were refreshed", async () => {
+      await create();
+      const row = component.rows[0];
+      component.request(row);
+      await settle();
+      row.visible = true;
+      const fetched = callsOf(calls, "get_epg").filter(
+        (c) => (c.args["channel"] as Channel).id === 1,
+      ).length;
+      TestBed.inject(NowPlayingService).init();
+      await settle();
+      await emit("sources-auto-refreshed", ["Main"]);
+      await settle();
+      expect(
+        callsOf(calls, "get_epg").filter((c) => (c.args["channel"] as Channel).id === 1).length,
+      ).toBe(fetched + 1);
+      // Another day can still be laid out from what the row has.
+      TestBed.inject(GuideEpgCache).entries.clear();
+      component.shiftDay(1);
+      component.goToNow();
+      expect(row.blocks.length).toBe(3);
+    });
+  });
+
+  it("stays on its calendar day when left open past midnight", async () => {
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    jasmine.clock().install();
+    try {
+      jasmine.clock().mockDate(noon);
+      calls = mockTauri();
+      await TestBed.configureTestingModule({
+        imports: [...TEST_IMPORTS, TvGuideComponent],
+        providers: TEST_PROVIDERS,
+      }).compileComponents();
+      component = TestBed.createComponent(TvGuideComponent).componentInstance;
+      const row = { channel: channels[0], state: "idle" as const, blocks: [] };
+      component.rows = [row];
+      component["computeWindow"]();
+      component["applyEpg"](row, [programme("P", midnight(1) + 3600, midnight(1) + 7200)]);
+      component.shiftDay(1);
+      const tomorrow = component.windowStart;
+      expect(component.dayTitle).toBe("GUIDE.TOMORROW");
+      jasmine.clock().mockDate(new Date(noon.getTime() + 13 * 3600 * 1000));
+      component["tick"]();
+      expect(component.windowStart).toBe(tomorrow);
+      expect(component.dayOffset).toBe(0);
+      expect(component.dayTitle).toBe("GUIDE.TODAY");
+      // The next midnight takes "today" along.
+      jasmine.clock().mockDate(new Date(noon.getTime() + 37 * 3600 * 1000));
+      component["tick"]();
+      expect(component.windowStart).toBeGreaterThan(tomorrow);
+      expect(component.dayOffset).toBe(0);
+    } finally {
+      jasmine.clock().uninstall();
+    }
   });
 
   it("lays out the programmes of a row inside the window and caches them", async () => {
@@ -153,7 +320,7 @@ describe("TvGuideComponent", () => {
     const [past, current] = row.blocks;
     expect(current.offset).toBeCloseTo(past.offset + past.width, 0);
     expect(row.blocks[1].tooltip).toContain("About Now");
-    expect(TestBed.inject(GuideEpgCache).entries.get(1)?.length).toBe(4);
+    expect(TestBed.inject(GuideEpgCache).entries.get(1)?.epg.length).toBe(4);
 
     const second = component.rows[1];
     component.request(second);
@@ -341,6 +508,32 @@ describe("TvGuideComponent", () => {
     component.loadMore();
     await settle();
     expect(memory.PlayerChannelList.length).toBe(TvGuideComponent.PAGE_SIZE + 3);
+  });
+
+  it("loads the next page for the player, once for calls meanwhile", async () => {
+    const page = (offset: number, count: number): Channel[] =>
+      Array.from({ length: count }, (_, i) => ({
+        id: offset + i,
+        name: `C${offset + i}`,
+        media_type: MediaType.livestream,
+        favorite: false,
+      }));
+    // The scroll sentinel must not load by itself here.
+    spyOn(TvGuideComponent.prototype, "loadMore");
+    await create({
+      search: (args: Record<string, unknown>) =>
+        (args["filters"] as Filters).page === 1 ? page(100, 36) : page(200, 3),
+    });
+    const memory = TestBed.inject(MemoryService);
+    await component.playChannel(component.rows[0].channel);
+    const more = memory.PlayerListLoadMore!;
+    expect(await Promise.all([more(), more()])).toEqual([true, true]);
+    expect(callsOf(calls, "search").length).toBe(2);
+    expect(memory.PlayerChannelList.length).toBe(39);
+    expect(await more()).toBeFalse();
+    memory.PlayerChannelList = [];
+    expect(await more()).toBeFalse();
+    expect(callsOf(calls, "search").length).toBe(2);
   });
 
   describe("recordings beyond the source's streams", () => {

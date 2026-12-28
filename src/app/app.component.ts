@@ -1,4 +1,4 @@
-import { Component, HostListener, OnInit } from "@angular/core";
+import { Component, HostListener, NgZone, OnDestroy, OnInit } from "@angular/core";
 import { invoke } from "@tauri-apps/api/core";
 import { DownloadService } from "./download.service";
 import { ThemeService } from "./theme.service";
@@ -18,9 +18,10 @@ const WHEEL_STEP_DELTA = 100;
   templateUrl: "./app.component.html",
   styleUrl: "./app.component.css",
 })
-export class AppComponent implements OnInit {
+export class AppComponent implements OnInit, OnDestroy {
   title = "streameoIPTV";
   private wheelDelta = 0;
+  private readonly wheelListener = (event: WheelEvent) => this.onZoomWheel(event);
 
   constructor(
     private download: DownloadService,
@@ -29,6 +30,7 @@ export class AppComponent implements OnInit {
     private update: UpdateService,
     private zoom: ZoomService,
     public restream: RestreamService,
+    private ngZone: NgZone,
   ) {}
 
   ngOnInit(): void {
@@ -36,6 +38,15 @@ export class AppComponent implements OnInit {
     // the stored preference (if any) is applied once settings load.
     this.language.apply(undefined);
     this.applySettings();
+    // Every wheel tick anywhere arrives here: outside Angular, so plain
+    // scrolling runs no change detection.
+    this.ngZone.runOutsideAngular(() =>
+      document.addEventListener("wheel", this.wheelListener, { passive: true }),
+    );
+  }
+
+  ngOnDestroy(): void {
+    document.removeEventListener("wheel", this.wheelListener);
   }
 
   private async applySettings() {
@@ -77,22 +88,25 @@ export class AppComponent implements OnInit {
 
   /// Ctrl + mouse wheel, which the webview's zoom did as well. Wheel deltas
   /// add up to one step, so a touchpad does not race through the range.
-  @HostListener("document:wheel", ["$event"])
-  onZoomWheel(event: WheelEvent) {
+  /// Runs outside the Angular zone (see ngOnInit).
+  private onZoomWheel(event: WheelEvent) {
     if (!event.ctrlKey || event.deltaY === 0) {
       this.wheelDelta = 0;
       return;
     }
     this.wheelDelta += event.deltaY;
     if (Math.abs(this.wheelDelta) < WHEEL_STEP_DELTA) return;
-    this.zoom.step(this.wheelDelta < 0 ? 1 : -1);
+    const direction = this.wheelDelta < 0 ? 1 : -1;
     this.wheelDelta = 0;
+    this.ngZone.run(() => this.zoom.step(direction));
   }
 
+  /// The webview's own menu (reload, back, ...) stays off, except in text
+  /// fields, where it pastes and copies.
   @HostListener("document:contextmenu", ["$event"])
   onRightClick(event: MouseEvent) {
     const target = event.target as HTMLElement;
-    if (this.isInsideMenuTrigger(target)) {
+    if (this.isInsideMenuTrigger(target) || isTextField(target)) {
       return;
     }
     event.preventDefault();
@@ -105,6 +119,27 @@ export class AppComponent implements OnInit {
   showDownloadManager() {
     return this.download.Downloads.size > 0 || this.download.History.length > 0;
   }
+}
+
+/// Input types without text to paste into.
+const NON_TEXT_INPUTS = [
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+];
+
+/// Whether text can be typed into the element (or what it is part of).
+export function isTextField(element: HTMLElement): boolean {
+  if (element instanceof HTMLInputElement) {
+    return !NON_TEXT_INPUTS.includes(element.type);
+  }
+  return element instanceof HTMLTextAreaElement || element.isContentEditable;
 }
 
 /// The zoom shortcut of a key press, by the typed character (keyboard layout

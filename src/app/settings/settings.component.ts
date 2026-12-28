@@ -5,6 +5,7 @@ import {
   OnInit,
   OnDestroy,
   QueryList,
+  ViewChild,
   ViewChildren,
 } from "@angular/core";
 import { debounceTime, Subject, Subscription, take } from "rxjs";
@@ -37,6 +38,7 @@ import { uiLocale } from "../utils";
 import { FREE_EPG_SOURCES } from "../epg-free-sources";
 import { CommonModule } from "@angular/common";
 import { FormsModule } from "@angular/forms";
+import { EpgUnmatchedComponent } from "./epg-unmatched/epg-unmatched.component";
 import { SourceTileComponent } from "./source-tile/source-tile.component";
 import { TimeAgoPipe } from "../pipes/time-ago.pipe";
 import { errorText } from "../error-text";
@@ -79,6 +81,21 @@ export function clampReminderLead(value: number | null | undefined): number {
   return Math.min(Math.max(Math.round(value), 0), REMINDER_LEAD_MAX);
 }
 
+/// Minutes a scheduled recording starts early and ends late: the most the
+/// settings take, and what the backend uses while nothing is set.
+export const RECORDING_PADDING_MAX = 60;
+export const RECORDING_LEAD_DEFAULT = 2;
+export const RECORDING_TRAIL_DEFAULT = 5;
+
+/// A whole number of minutes in range; `fallback` when empty or invalid.
+export function clampRecordingPadding(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(Math.max(Math.round(value), 0), RECORDING_PADDING_MAX);
+}
+
+/// What get_xmltv_status calls the guide of an Xtream source.
+const PROVIDER_GUIDE_RE = /^xtream:(\d+)$/;
+
 /// Channel name the country prefix preview is rendered with.
 const COUNTRY_PREFIX_SAMPLE = "TR: Kanal D";
 
@@ -102,6 +119,7 @@ export function isValidRestreamPort(port: number | null | undefined): boolean {
     TranslatePipe,
     NgbTooltipModule,
     SourceTileComponent,
+    EpgUnmatchedComponent,
     TimeAgoPipe,
   ],
   templateUrl: "./settings.component.html",
@@ -152,6 +170,8 @@ export class SettingsComponent implements OnInit, OnDestroy {
   /// Result of the last load per URL (get_xmltv_status).
   xmltvStatus: Record<string, XmltvSourceStatus> = {};
   epgCoverage?: EpgCoverage;
+  /// The guides Xtream sources bring along; nothing to add or remove there.
+  providerGuides: { name: string; status: XmltvSourceStatus }[] = [];
   /// Input of the "add XMLTV URL" field and its inline feedback (keys).
   newXmltvUrl = "";
   xmltvUrlError?: string;
@@ -184,6 +204,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
   readonly zoomStep = ZOOM_STEP;
   readonly reminderLeadMax = REMINDER_LEAD_MAX;
   readonly reminderLeadStep = REMINDER_LEAD_STEP;
+  readonly recordingPaddingMax = RECORDING_PADDING_MAX;
+  readonly recordingLeadDefault = RECORDING_LEAD_DEFAULT;
+  readonly recordingTrailDefault = RECORDING_TRAIL_DEFAULT;
+  @ViewChild(EpgUnmatchedComponent) private epgUnmatched?: EpgUnmatchedComponent;
   @ViewChildren(SourceTileComponent) private sourceTiles?: QueryList<SourceTileComponent>;
   /// The tray icon is hidden on Linux (no reliable tray support there). There
   /// is no OS plugin in the frontend; the WebKitGTK user agent names Linux.
@@ -375,6 +399,11 @@ export class SettingsComponent implements OnInit, OnDestroy {
       }),
     ]);
     this.xmltvStatus = Object.fromEntries((status ?? []).map((s) => [s.url, s]));
+    this.providerGuides = (status ?? []).flatMap((s) => {
+      const id = PROVIDER_GUIDE_RE.exec(s.url)?.[1];
+      const source = this.sources.find((x) => x.id === Number(id));
+      return id && source ? [{ name: source.name ?? "", status: s }] : [];
+    });
     this.epgCoverage = coverage ?? undefined;
   }
 
@@ -517,6 +546,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
     // Also after a failure: the status shows which source failed and why.
     await this.loadXmltvStatus();
+    void this.epgUnmatched?.reload();
     // The list changed while the guides were loading.
     if (this.xmltvRefreshPending && this.xmltvRefreshTimer === undefined) {
       await this.refreshXmltv();
@@ -644,6 +674,22 @@ export class SettingsComponent implements OnInit, OnDestroy {
     this.scheduleSave();
   }
 
+  /// Minutes a recording starts early / ends late, saved on `change`. An
+  /// emptied field goes back to the default (saved as a number: the backend
+  /// keeps the old value of a setting that is not sent).
+  onRecordingPaddingChange(
+    key: "recording_lead_minutes" | "recording_trail_minutes",
+    input: HTMLInputElement,
+  ) {
+    const fallback =
+      key === "recording_lead_minutes" ? RECORDING_LEAD_DEFAULT : RECORDING_TRAIL_DEFAULT;
+    const minutes = clampRecordingPadding(input.valueAsNumber, fallback);
+    input.value = String(minutes);
+    if (minutes === this.settings[key]) return;
+    this.settings[key] = minutes;
+    this.scheduleSave();
+  }
+
   /// Re-applies theme, accent, language and zoom from the loaded settings.
   private applyLoadedAppearance() {
     this.theme.apply(this.settings.theme, this.settings.accent_color);
@@ -730,7 +776,6 @@ export class SettingsComponent implements OnInit, OnDestroy {
   }
 
   async refreshAll() {
-    this.memory.SeriesRefreshed.clear();
     await this.memory.tryIPC(
       this.translate.instant("TOAST.SOURCES_UPDATED"),
       this.translate.instant("TOAST.SOURCES_REFRESH_FAILED"),

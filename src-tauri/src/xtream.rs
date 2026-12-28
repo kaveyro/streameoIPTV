@@ -1,19 +1,19 @@
+use crate::importer::{self, Import};
 use crate::log;
 use crate::media_type;
 use crate::source_type;
 use crate::sql;
 use crate::sql::insert_season;
 use crate::types::Channel;
-use crate::types::ChannelPreserve;
 use crate::types::EPG;
 use crate::types::Season;
 use crate::types::Source;
 use crate::types::XtreamLogin;
 use crate::types::XtreamStatus;
 use crate::utils::api_client_builder;
-use crate::utils::download_client_builder;
 use crate::utils::get_local_time;
 use crate::utils::get_user_agent_from_source;
+use crate::utils::list_client_builder;
 use anyhow::anyhow;
 use anyhow::{Context, Result, bail};
 use base64::Engine;
@@ -22,7 +22,7 @@ use chrono::DateTime;
 use chrono::Local;
 use chrono::NaiveDateTime;
 use futures::future::join_all;
-use rusqlite::Transaction;
+use rusqlite::{Transaction, TransactionBehavior};
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -183,6 +183,17 @@ pub async fn convert_from_m3u(source_id: i64) -> Result<()> {
     Ok(())
 }
 
+/// The provider's own XMLTV guide. Holds the login: never store or show it.
+pub fn guide_url(source: &Source) -> Result<String> {
+    let mut source = source.clone();
+    let mut url = build_xtream_url(&mut source)?;
+    url.path_segments_mut()
+        .map_err(|_| anyhow::anyhow!("invalid source address"))?
+        .pop()
+        .push("xmltv.php");
+    Ok(url.into())
+}
+
 fn build_xtream_url(source: &mut Source) -> Result<Url> {
     let mut url = Url::parse(&source.url.clone().context("Missing URL")?)?;
     source.url_origin = Some(
@@ -251,63 +262,48 @@ fn store_xtream(
     series: Fetched<XtreamStream>,
     series_cats: Fetched<XtreamCategory>,
 ) -> Result<()> {
+    let _import = importer::lock();
     let mut sql = sql::get_conn()?;
-    let tx = sql.transaction()?;
-    let mut channel_preserve: Vec<ChannelPreserve> = Vec::new();
-    // Media types that already have channels: on a refresh, losing one of
-    // these to a failed request would delete them together with their
-    // favorites and history, so any such failure aborts the whole refresh.
-    let mut existing_types: Vec<u8> = Vec::new();
-    let mut recording_preserve: Vec<(i64, String)> = Vec::new();
-    if wipe {
-        recording_preserve = sql::get_recording_preserve(&tx, source.id.context("no source id")?)?;
-        existing_types = sql::get_media_types_of_source(&tx, source.id.context("no source id")?)?;
-        channel_preserve =
-            sql::get_preserve(&tx, source.id.context("no source id")?).unwrap_or_default();
-        sql::wipe(&tx, source.id.context("Source should have id")?)?;
-    } else {
+    let tx = sql.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !wipe {
         source.id = Some(sql::create_or_find_source_by_name(&tx, &source)?);
     }
+    let mut import = Import::begin(&tx, source.id.context("no source id")?)?;
+    // On a refresh, losing a type that has channels to a failed request would
+    // delete them together with their favorites and history, so any such
+    // failure aborts the whole refresh (dropping `tx` rolls it back).
+    let existing_types: Vec<u8> = [media_type::LIVESTREAM, media_type::MOVIE, media_type::SERIE]
+        .into_iter()
+        .filter(|t| wipe && import.had(*t))
+        .collect();
     let mut failed: Vec<u8> = Vec::new();
-    live.and_then(|live| process_xtream(&tx, live, live_cats?, &source, media_type::LIVESTREAM))
-        .unwrap_or_else(|e| {
-            log::log(format!("{:?}", e.context("Failed to process live")));
-            failed.push(media_type::LIVESTREAM);
-        });
-    vods.and_then(|vods: Vec<XtreamStream>| {
-        process_xtream(&tx, vods, vods_cats?, &source, media_type::MOVIE)
-    })
-    .unwrap_or_else(|e| {
-        log::log(format!("{:?}", e.context("Failed to process vods")));
-        failed.push(media_type::MOVIE);
-    });
-    series
-        .and_then(|series: Vec<XtreamStream>| {
-            process_xtream(&tx, series, series_cats?, &source, media_type::SERIE)
-        })
-        .unwrap_or_else(|e| {
-            log::log(format!("{:?}", e.context("Failed to process series")));
-            failed.push(media_type::SERIE);
-        });
-    if let Some(reason) = xtream_failure(&failed, &existing_types) {
-        match tx.rollback() {
-            Ok(_) => {}
-            Err(e) => log::log(format!("Failed to rollback tx: {:?}", e)),
+    for (stream_type, streams, categories) in [
+        (media_type::LIVESTREAM, live, live_cats),
+        (media_type::MOVIE, vods, vods_cats),
+        (media_type::SERIE, series, series_cats),
+    ] {
+        let result = streams
+            .and_then(|streams| {
+                process_xtream(
+                    &mut import,
+                    streams,
+                    categories?,
+                    &source,
+                    stream_type,
+                    wipe,
+                )
+            })
+            .with_context(|| format!("Failed to process entries of type {stream_type}"));
+        if let Err(e) = result {
+            log::log(format!("{e:?}"));
+            failed.push(stream_type);
         }
+    }
+    if let Some(reason) = xtream_failure(&failed, &existing_types) {
         return Err(anyhow::anyhow!(reason));
     }
     if wipe {
-        sql::restore_preserve(
-            &tx,
-            source.id.context("no source id")?,
-            channel_preserve,
-            crate::parental::has_pin()?,
-        )?;
-        sql::restore_recording_preserve(
-            &tx,
-            source.id.context("no source id")?,
-            recording_preserve,
-        )?;
+        import.finish_refresh(true, crate::parental::has_pin()?)?;
     }
     sql::analyze(&tx)?;
     tx.commit()?;
@@ -331,21 +327,33 @@ async fn get_xtream_http_data<T>(mut url: Url, action: &str, user_agent: &String
 where
     T: serde::de::DeserializeOwned,
 {
-    // Full channel/VOD/series lists can be very large on some providers,
-    // so only a connect timeout is applied here (no total-request timeout).
-    let client = download_client_builder().user_agent(user_agent).build()?;
+    // Full channel/VOD/series lists can be very large on some providers: no
+    // limit on the whole transfer, only on how long the server sends nothing.
+    let client = list_client_builder().user_agent(user_agent).build()?;
     url.query_pairs_mut().append_pair("action", action);
-    let data = client.get(url).send().await?.json::<T>().await?;
+    let data = client
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<T>()
+        .await?;
     Ok(data)
 }
 
 fn process_xtream(
-    tx: &Transaction,
+    import: &mut Import,
     streams: Vec<XtreamStream>,
     cats: Vec<XtreamCategory>,
     source: &Source,
     stream_type: u8,
+    refresh: bool,
 ) -> Result<()> {
+    // Without its categories every channel would lose its group, and the
+    // hidden and locked ones with it.
+    if refresh && cats.is_empty() && !streams.is_empty() && import.had_groups(stream_type)? {
+        return Err(anyhow::anyhow!("The provider sent no categories"));
+    }
     let cats: HashMap<String, String> = cats
         .into_iter()
         .filter_map(|f| {
@@ -353,21 +361,11 @@ fn process_xtream(
             category_id.map(|cid| (cid, f.category_name))
         })
         .collect();
-    let mut groups: HashMap<String, i64> = HashMap::new();
     for live in streams {
         let category_name = get_cat_name(&cats, get_serde_json_string(&live.category_id));
         convert_xtream_live_to_channel(live, source, stream_type, category_name)
-            .and_then(|mut channel| {
-                sql::set_channel_group_id(
-                    &mut groups,
-                    &mut channel,
-                    tx,
-                    source.id.as_ref().unwrap(),
-                )
-                .unwrap_or_else(|e| log::log(format!("{:?}", e)));
-                sql::insert_channel(tx, channel)?;
-                Ok(())
-            })
+            .and_then(|channel| import.add(channel, None))
+            .map(|_| ())
             .unwrap_or_else(|e| log::log(format!("{:?}", e)));
     }
     Ok(())
@@ -624,7 +622,7 @@ fn insert_episodes(
                 }
             }
         }
-        Ok(())
+        sql::set_series_loaded(tx, series_id, source.id.context("no source id")?)
     })
 }
 

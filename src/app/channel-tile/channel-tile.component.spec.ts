@@ -445,7 +445,72 @@ describe("ChannelTileComponent", () => {
     expect(element.querySelector(".channel-number")).toBeNull();
   });
 
+  describe("logo", () => {
+    const withLogo = { ...live, image: "http://host/a.png" };
+    const logos = { get_epg: [], get_cached_logo: (args: Record<string, unknown>) => args["url"] };
+    /// The list was refreshed in place: the same tile, another channel object.
+    const refresh = (channel: Channel) => {
+      const previousValue = component.channel;
+      component.channel = channel;
+      component.ngOnChanges({
+        channel: { previousValue, currentValue: channel, firstChange: false } as never,
+      });
+    };
+
+    it("loads only once the tile comes near the viewport", async () => {
+      FakeIntersectionObserver.showOnObserve = false;
+      await create(withLogo, ViewMode.All, logos);
+      await settle();
+      expect(callsOf(calls, "get_cached_logo").length).toBe(0);
+      FakeIntersectionObserver.instances[0].show(true);
+      await settle();
+      expect(component.logoSrc).toBe("http://host/a.png");
+      FakeIntersectionObserver.instances[0].show(false);
+      FakeIntersectionObserver.instances[0].show(true);
+      expect(callsOf(calls, "get_cached_logo").length).toBe(1);
+    });
+
+    it("follows the channel when the list is refreshed in place", async () => {
+      await create(withLogo, ViewMode.All, logos);
+      await settle();
+      component.showImage = false;
+      refresh({ ...withLogo });
+      // The same channel: nothing to load again.
+      expect(component.showImage).toBeFalse();
+      expect(component.logoSrc).toBe("http://host/a.png");
+      refresh({ ...withLogo, image: "http://host/b.png" });
+      expect(component.showImage).toBeTrue();
+      expect(component.logoSrc).toBeUndefined();
+      await settle();
+      expect(component.logoSrc).toBe("http://host/b.png");
+      refresh({ ...withLogo, image: undefined });
+      await settle();
+      expect(component.logoSrc).toBeUndefined();
+    });
+  });
+
   describe("now/next line", () => {
+    it("loads again when another stream or name comes with a refresh in place", async () => {
+      let title = "Old";
+      await create(live, ViewMode.All, { get_epg: () => [programme(title, -30, 30)] });
+      await settle();
+      expect(component.nowPlaying?.title).toBe("Old");
+      const refresh = async (channel: Channel) => {
+        const previousValue = component.channel;
+        component.channel = channel;
+        component.ngOnChanges({
+          channel: { previousValue, currentValue: channel, firstChange: false } as never,
+        });
+        await settle();
+      };
+      title = "New";
+      await refresh({ ...live });
+      expect(component.nowPlaying?.title).toBe("Old");
+      await refresh({ ...live, name: "TR: Kanal E" });
+      expect(component.nowPlaying?.title).toBe("New");
+      expect(tile().id).toBe("tile-0");
+    });
+
     it("loads only once the tile comes near the viewport", async () => {
       FakeIntersectionObserver.showOnObserve = false;
       await create(live, ViewMode.All, { get_epg: [programme("Haberler", -30, 30)] });
@@ -852,12 +917,13 @@ describe("ChannelTileComponent", () => {
     it("selects with Ctrl/Cmd/Shift + click instead of playing", async () => {
       await create(movie);
       const click = spyOn(component, "click").and.resolveTo();
-      let toggles = 0;
-      component.toggleSelect.subscribe(() => toggles++);
+      const ranges: boolean[] = [];
+      component.toggleSelect.subscribe((range) => ranges.push(range));
       tile().dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
       tile().dispatchEvent(new MouseEvent("click", { metaKey: true, bubbles: true }));
       tile().dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
-      expect(toggles).toBe(3);
+      // Shift + click selects the range up to this tile.
+      expect(ranges).toEqual([false, false, true]);
       expect(click).not.toHaveBeenCalled();
       tile().dispatchEvent(new MouseEvent("click", { bubbles: true }));
       expect(click).toHaveBeenCalledTimes(1);
@@ -866,12 +932,12 @@ describe("ChannelTileComponent", () => {
     it("selects with Shift + Space by keyboard", async () => {
       await create(movie);
       const click = spyOn(component, "click").and.resolveTo();
-      let toggles = 0;
-      component.toggleSelect.subscribe(() => toggles++);
+      const ranges: boolean[] = [];
+      component.toggleSelect.subscribe((range) => ranges.push(range));
       tile().dispatchEvent(
         new KeyboardEvent("keydown", { key: " ", shiftKey: true, bubbles: true, cancelable: true }),
       );
-      expect(toggles).toBe(1);
+      expect(ranges).toEqual([false]);
       expect(click).not.toHaveBeenCalled();
     });
 
@@ -919,6 +985,13 @@ describe("ChannelTileComponent", () => {
       expect(element.querySelector(".tile-spinner")).toBeNull();
     });
 
+    it("asks for the episodes every time, a refresh may have dropped them", async () => {
+      await create(serie);
+      await component.click();
+      await component.click();
+      expect(callsOf(calls, "get_episodes").length).toBe(2);
+    });
+
     it("stays on the current level when the episodes fail to load", async () => {
       await create(serie, ViewMode.All, {
         get_episodes: () => {
@@ -932,7 +1005,6 @@ describe("ChannelTileComponent", () => {
       expect(node).not.toHaveBeenCalled();
       expect(component.opening).toBeFalse();
       expect(element.querySelector(".tile-spinner")).toBeNull();
-      expect(memory.SeriesRefreshed.has(7)).toBeFalse();
     });
   });
 

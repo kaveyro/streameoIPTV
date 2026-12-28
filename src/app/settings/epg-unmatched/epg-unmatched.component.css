@@ -1,0 +1,74 @@
+:host {
+  display: block;
+}
+
+.unmatched-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+}
+
+.unmatched-load {
+  flex-shrink: 0;
+}
+
+.unmatched-title {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: 500;
+}
+
+.unmatched-desc,
+.unmatched-names {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+}
+
+.unmatched-filter {
+  margin-top: 0.75rem;
+  max-width: 20rem;
+}
+
+/* Up to 300 channels: the list scrolls by itself, the settings below it stay
+   in reach. */
+.unmatched-list {
+  max-height: 24rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.unmatched-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 0.25rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.unmatched-item:last-child {
+  border-bottom: none;
+}
+
+.unmatched-label {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.unmatched-names {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.unmatched-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}

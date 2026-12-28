@@ -89,18 +89,22 @@ fn start_ffmpeg_listening(channel: Channel, restream_dir: PathBuf) -> Result<Chi
 
 /// Binds the web server before anything else is started, so a busy port is a
 /// plain error instead of a panic that leaves ffmpeg running.
-fn start_web_server(
+async fn start_web_server(
     restream_dir: PathBuf,
     port: u16,
 ) -> Result<(Sender<bool>, tokio::task::JoinHandle<()>)> {
     use warp::Filter;
     let file_server = warp::path(TOKEN.as_str()).and(warp::fs::dir(restream_dir));
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port))
+        .await
+        .with_context(|| format!("Port {port} is already in use, pick another restream port"))?;
     let (tx, rx) = oneshot::channel::<bool>();
-    let (_, server) = warp::serve(file_server)
-        .try_bind_with_graceful_shutdown(([0, 0, 0, 0], port), async {
+    let server = warp::serve(file_server)
+        .incoming(listener)
+        .graceful(async {
             rx.await.ok();
         })
-        .with_context(|| format!("Port {port} is already in use, pick another restream port"))?;
+        .run();
     let handle = tokio::spawn(server);
     Ok((tx, handle))
 }
@@ -118,7 +122,7 @@ pub async fn start_restream(
     stop.store(false, std::sync::atomic::Ordering::Relaxed);
     let restream_dir = get_restream_folder()?;
     delete_old_segments(&restream_dir).await?;
-    let (web_server_tx, web_server_handle) = start_web_server(restream_dir.clone(), port)?;
+    let (web_server_tx, web_server_handle) = start_web_server(restream_dir.clone(), port).await?;
     let playlist = PathBuf::from(get_playlist_dir(restream_dir.clone()));
     let child = match start_ffmpeg_listening(channel, restream_dir) {
         Ok(child) => child,

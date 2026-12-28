@@ -39,8 +39,11 @@ jobs:
         working-directory: src-tauri
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # A fixed version: a new one brings new lints, which would fail a build
+      # nobody touched. Raise it here and in release.yml together.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.96.1"
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
@@ -55,4 +58,35 @@ jobs:
           echo "<!doctype html>" > ../dist/streameoIPTV/browser/index.html
           touch deps/mpv.exe deps/ffmpeg.exe deps/yt-dlp.exe
       - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --lib
+
+  other-platforms:
+    name: Backend (${{ matrix.platform }})
+    # Code for other systems is left out on Windows; without this job a
+    # mistake in it only shows up in the release build.
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ubuntu-22.04, macos-latest]
+    runs-on: ${{ matrix.platform }}
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.96.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Linux build dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev
+      - name: Placeholder frontend build
+        run: |
+          mkdir -p ../dist/streameoIPTV/browser
+          echo "<!doctype html>" > ../dist/streameoIPTV/browser/index.html
       - run: cargo test --lib
